@@ -648,6 +648,7 @@ def validate_classification(
         errors.extend(_check_user_class_declarations(config.dhcp4.client_classes, raw, library))
         declared_names = {client_class.name for client_class in config.dhcp4.client_classes}
         errors.extend(_check_unknown_class_names(subnets, raw, library, declared_names))
+        errors.extend(_check_family_member_order(config.dhcp4, raw, library))
         warnings.extend(_check_no_catch_all_subnets(subnets, raw))
     if config.dhcp6 is not None:
         errors.extend(_check_unknown_class_names_v6(config.dhcp6.subnets, raw, library))
@@ -869,6 +870,64 @@ def _check_user_class_declarations(
                 )
             )
         seen.add(name)
+    return errors
+
+
+def _check_family_member_order(
+    dhcp4,
+    raw: CommentedMap,
+    library: DHCPFingerprint | None,
+) -> list[FingerprintError]:
+    """Reject user-declared family members that would be defined after their family rule.
+
+    Kea requires a class to be defined before member() references it. A family rule
+    whose generated expression is emitted from the library section precedes every
+    user declaration; a name-only user declaration of it is ordered by YAML position.
+    """
+    if library is None:
+        return []
+    user_index = {client_class.name: i for i, client_class in enumerate(dhcp4.client_classes)}
+    used: dict[str, int | None] = {}  # family rule -> user declaration index, if any
+    for client_class in dhcp4.client_classes:
+        if (
+            client_class.test is None
+            and client_class.template_test is None
+            and library.family_members(client_class.name)
+        ):
+            used[client_class.name] = user_index[client_class.name]
+    for subnet in dhcp4.subnets:
+        referenced = [
+            *subnet.guard_classes,
+            *(name for pool in subnet.pools for name in pool.guard_classes),
+        ]
+        for name in referenced:
+            if name not in user_index and library.family_members(name):
+                used[name] = None
+    errors: list[FingerprintError] = []
+    for family, family_index in used.items():
+        for member in library.family_members(family):
+            member_index = user_index.get(member)
+            if member_index is None or (family_index is not None and member_index < family_index):
+                continue
+            if family_index is None:
+                suggestion = (
+                    f'remove the "{member}" declaration (it is emitted automatically), or '
+                    f'declare "{family}" after it'
+                )
+            else:
+                suggestion = f'move the "{member}" declaration above "{family}"'
+            errors.append(
+                FingerprintError(
+                    message=(
+                        f'client-class "{member}" is a member of family rule "{family}" '
+                        f'but would be defined after it; "{family}" requires its members '
+                        "to be defined first"
+                    ),
+                    yaml_path=f"dhcp4.client-classes[{member_index}].name",
+                    line=_extract_line(raw, ("dhcp4", "client-classes", member_index, "name")),
+                    suggestion=suggestion,
+                )
+            )
     return errors
 
 

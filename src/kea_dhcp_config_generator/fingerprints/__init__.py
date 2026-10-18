@@ -47,27 +47,74 @@ class DHCPFingerprint:
     for Kea class priority — first match wins when classes are evaluated).
     """
 
-    def __init__(self, pinned_version: str | None = None) -> None:
+    def __init__(self, pinned_version: str | None = None, *, rules_dir: Path | None = None) -> None:
         self._rules: dict[str, dict[str, Any]] = {}
+        self._family_members: dict[str, list[str]] = {}
         self._filter_names: list[str] = []
         self.warnings: list[ConfigWarning] = []
-        self._load_rules()
+        self._load_rules(rules_dir if rules_dir is not None else Path(__file__).parent / "rules")
         if pinned_version is not None:
             self._check_version(pinned_version)
 
-    def _load_rules(self) -> None:
-        """Load all *.yaml rule files from fingerprints/rules/ in alphabetical order."""
-        rules_dir = Path(__file__).parent / "rules"
+    def _load_rules(self, rules_dir: Path) -> None:
+        """Load all *.yaml rule files from rules_dir in alphabetical order."""
         yaml = YAML(typ="safe")
         for rule_file in sorted(rules_dir.glob("*.yaml")):
             with rule_file.open(encoding="utf-8") as f:
                 rules = yaml.load(f)
             if rules:
+                file_rules: list[dict] = []
                 for rule in rules:
                     _normalize_rule(rule, rule_file.name)
                     self._rules[rule["name"]] = rule
+                    file_rules.append(rule)
                     if rule_file.name == FILTERS_FILE_NAME:
                         self._filter_names.append(rule["name"])
+                self._apply_family(file_rules, rule_file.name)
+
+    def _apply_family(self, file_rules: list[dict], source: str) -> None:
+        """Generate the test of the file's include_family rule from its other rules."""
+        family_rules = []
+        for rule in file_rules:
+            name = rule.get("name")
+            flag = rule.get("include_family")
+            if flag is None:
+                continue
+            if not isinstance(flag, bool):
+                raise ValueError(f"{source}: rule '{name}' include_family must be a boolean")
+            if not flag:
+                continue
+            if any(key in rule for key in ("test", "template-test", "test_conditions")):
+                raise ValueError(
+                    f"{source}: rule '{name}' must not combine 'include_family' "
+                    "with 'test', 'template-test' or 'test_conditions'"
+                )
+            if source == FILTERS_FILE_NAME:
+                raise ValueError(
+                    f"{source}: rule '{name}' include_family is not allowed in {FILTERS_FILE_NAME}"
+                )
+            family_rules.append(rule)
+        if not family_rules:
+            return
+        if len(family_rules) > 1:
+            names = ", ".join(f"'{rule['name']}'" for rule in family_rules)
+            raise ValueError(
+                f"{source}: at most one include_family rule is allowed per file (found {names})"
+            )
+        family_rule = family_rules[0]
+        name = family_rule["name"]
+        members = [rule["name"] for rule in file_rules if rule is not family_rule]
+        if not members:
+            raise ValueError(
+                f"{source}: rule '{name}' include_family requires at least one other rule "
+                "in the file"
+            )
+        self._family_members[name] = members
+        family_rule["test"] = " or ".join(f"member('{member}')" for member in members)
+
+    def family_members(self, name: str) -> list[str]:
+        """Return the member rule names of an include_family rule ([] for other rules)."""
+        return list(self._family_members.get(name, []))
 
     def lookup(self, name: str) -> dict[str, Any] | None:
         """Look up a rule by name.

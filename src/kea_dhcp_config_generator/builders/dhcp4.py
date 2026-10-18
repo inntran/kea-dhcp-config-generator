@@ -212,22 +212,30 @@ def _collect_client_classes(
     user_classes = dhcp4.client_classes
     user_names = {client_class.name for client_class in user_classes}
     if fingerprint_library is not None:
+
+        def emit_library_entry(name: str) -> None:
+            rule = fingerprint_library.lookup(name)
+            if rule is None or name in emitted_names:
+                return
+            # Kea requires a class to be defined before member() references it.
+            for member in fingerprint_library.family_members(name):
+                if member not in user_names:
+                    emit_library_entry(member)
+            entry = _library_class_entry(name, rule)
+            if entry is not None:
+                entries.append(entry)
+                emitted_names.add(name)
+
         for name in fingerprint_library.filter_names():
-            rule = fingerprint_library.lookup(name)
-            if rule is not None:
-                entry = _library_class_entry(name, rule)
-                if entry is not None:
-                    entries.append(entry)
-                    emitted_names.add(name)
+            emit_library_entry(name)
         for name in _referenced_class_names_in_order(dhcp4):
-            if name in user_names or name in emitted_names:
-                continue
-            rule = fingerprint_library.lookup(name)
-            if rule is not None:
-                entry = _library_class_entry(name, rule)
-                if entry is not None:
-                    entries.append(entry)
-                    emitted_names.add(name)
+            if name not in user_names:
+                emit_library_entry(name)
+        for client_class in user_classes:
+            if client_class.test is None and client_class.template_test is None:
+                for member in fingerprint_library.family_members(client_class.name):
+                    if member not in user_names:
+                        emit_library_entry(member)
 
     for client_class in user_classes:
         rule = (

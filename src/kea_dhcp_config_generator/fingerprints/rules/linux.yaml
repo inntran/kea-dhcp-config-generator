@@ -8,3 +8,10 @@
   kea_version_max: null
   source: "DHCP PRL patterns from Fedora NetworkManager clients"
   validated_against: "3.2.1"
+
+- name: LinuxDesktop
+  include_family: true
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Any Linux distribution rule in linux.yaml"
+  validated_against: "3.2.1"

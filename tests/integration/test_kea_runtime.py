@@ -130,7 +130,11 @@ def test_name_only_overrides_for_all_fingerprint_rules_pass_kea_config_check(
     """Kea validates bundled rules through overrides and automatic filter emission."""
     library = DHCPFingerprint()
     filter_names = set(library.filter_names())
-    names = [name for name in library.names() if name not in filter_names]
+    names = [
+        name
+        for name in library.names()
+        if name not in filter_names and not library.family_members(name)
+    ]
     declarations = "\n".join(f"    - name: {name}" for name in names)
     source = tmp_path / "all-rule-overrides.yaml"
     source.write_text(
@@ -163,6 +167,67 @@ def test_name_only_overrides_for_all_fingerprint_rules_pass_kea_config_check(
     assert checked.returncode == 0, f"kea-dhcp4 rejected bundled rule overrides:\n{output}"
     assert "ERROR" not in output
     assert "DEPRECATED" not in output
+
+
+def _assert_dhcp4_config_passes_kea(tmp_path: Path, yaml_text: str) -> None:
+    source = tmp_path / "family.yaml"
+    source.write_text(yaml_text, encoding="utf-8")
+    result = generate(source, output_dir=tmp_path, overwrite=True)
+    assert result.dhcp4_path is not None
+    runtime_config_path = _runtime_check_config(result.dhcp4_path, "Dhcp4")
+    checked = subprocess.run(
+        [
+            "podman",
+            "run",
+            "--rm",
+            "--cap-add=NET_BIND_SERVICE,NET_RAW",
+            "-v",
+            f"{tmp_path}:/cfg:ro,Z",
+            "-v",
+            f"{SECRETS_DIR}:/etc/kea/secrets:ro,Z",
+            IMAGE,
+            "kea-dhcp4",
+            "-t",
+            f"/cfg/{runtime_config_path.name}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = checked.stdout + checked.stderr
+    assert checked.returncode == 0, f"kea-dhcp4 rejected family config:\n{output}"
+    assert "ERROR" not in output
+    assert "DEPRECATED" not in output
+
+
+@pytest.mark.kea
+def test_family_rule_guarding_a_pool_passes_kea_config_check(
+    tmp_path: Path, kea_runtime_available: None
+) -> None:
+    _assert_dhcp4_config_passes_kea(
+        tmp_path,
+        "dhcp4:\n"
+        "  subnets:\n"
+        "    - subnet: 192.0.2.0/24\n"
+        "      pools:\n"
+        "        - range: 192.0.2.10 - 192.0.2.50\n"
+        "          client-class: LinuxDesktop\n"
+        "        - range: 192.0.2.51 - 192.0.2.90\n",
+    )
+
+
+@pytest.mark.kea
+def test_name_only_family_declaration_passes_kea_config_check(
+    tmp_path: Path, kea_runtime_available: None
+) -> None:
+    _assert_dhcp4_config_passes_kea(
+        tmp_path,
+        "dhcp4:\n"
+        "  client-classes:\n"
+        "    - name: LinuxDesktop\n"
+        "  subnets:\n"
+        "    - subnet: 192.0.2.0/24\n",
+    )
 
 
 @pytest.mark.kea

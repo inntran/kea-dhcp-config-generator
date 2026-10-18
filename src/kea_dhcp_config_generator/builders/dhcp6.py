@@ -165,21 +165,27 @@ def _collect_client_classes(
     seen: set[str] = set()
     entries: list[dict] = []
 
+    def emit(name: str) -> None:
+        if name in seen:
+            return
+        seen.add(name)
+        rule = fingerprint_library.lookup(name)
+        if rule is None:
+            return  # custom class: pool still has it; no top-level entry
+        # Kea requires a class to be defined before member() references it.
+        for member in fingerprint_library.family_members(name):
+            emit(member)
+        entry: dict = {"name": name}
+        if "test" in rule:
+            entry["test"] = rule["test"]
+        else:
+            entry["template-test"] = rule["template-test"]
+        entries.append(entry)
+
     for subnet in dhcp6.subnets:
         for pool in subnet.pools or []:
             for name in pool.guard_classes:
-                if name in seen:
-                    continue
-                seen.add(name)
-                rule = fingerprint_library.lookup(name)
-                if rule is None:
-                    continue  # custom class: pool still has it; no top-level entry
-                entry: dict = {"name": name}
-                if "test" in rule:
-                    entry["test"] = rule["test"]
-                else:
-                    entry["template-test"] = rule["template-test"]
-                entries.append(entry)
+                emit(name)
 
     return entries
 
