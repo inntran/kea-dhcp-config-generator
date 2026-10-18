@@ -4,6 +4,7 @@
     expression: option[55].hex
     equals_any_of:
       - "0x0102060c0f1a1c79032128292a77f9fc116c"  # Fedora 45 NetworkManager
+      - "0x0102060c0f1a1c79032128292a77f9fc11"    # Fedora 44 NetworkManager
   kea_version_min: "3.0"
   kea_version_max: null
   source: "DHCP PRL patterns from Fedora NetworkManager clients"
