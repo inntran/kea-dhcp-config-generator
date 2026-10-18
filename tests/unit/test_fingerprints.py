@@ -24,7 +24,7 @@ def test_names_returns_all_rule_names_in_load_order(lib):
 
 
 def test_filter_names_returns_file_ordered_names_that_resolve(lib):
-    expected = ["LocalMAC", "RealMAC", "InvalidMAC", "LocalMAC_PRL", "RealMAC_PRL"]
+    expected = ["LocalMAC", "RealMAC", "InvalidMAC"]
     names = lib.filter_names()
     assert names == expected
     assert all(lib.lookup(name) is not None for name in names)
@@ -93,13 +93,26 @@ def test_cisco_ap_rule_has_expected_test_expression(lib):
     ("name", "expression_key", "expression"),
     [
         (
+            "LocalMAC",
+            "template-test",
+            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
+            "(substring(hexstring(option[61].hex, ''), 3, 1) == '2' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '6' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), "
+            "concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', "
+            "'none', hexstring(option[55].hex, ''))), '')",
+        ),
+        (
             "RealMAC",
-            "test",
-            "substring(option[61].hex, 0, 1) == 0x01 and "
+            "template-test",
+            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
             "(substring(hexstring(option[61].hex, ''), 3, 1) == '0' or "
             "substring(hexstring(option[61].hex, ''), 3, 1) == '4' or "
             "substring(hexstring(option[61].hex, ''), 3, 1) == '8' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'c')",
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), "
+            "concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', "
+            "'none', hexstring(option[55].hex, ''))), '')",
         ),
         (
             "InvalidMAC",
@@ -113,17 +126,6 @@ def test_cisco_ap_rule_has_expected_test_expression(lib):
             "substring(hexstring(option[61].hex, ''), 3, 1) == 'b' or "
             "substring(hexstring(option[61].hex, ''), 3, 1) == 'd' or "
             "substring(hexstring(option[61].hex, ''), 3, 1) == 'f')",
-        ),
-        (
-            "LocalMAC_PRL",
-            "template-test",
-            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
-            "member('LocalMAC'), hexstring(option[55].hex, ''), '')",
-        ),
-        (
-            "RealMAC_PRL",
-            "template-test",
-            "ifelse(member('RealMAC'), hexstring(option[55].hex, ''), '')",
         ),
     ],
 )
@@ -151,21 +153,47 @@ def test_filter_member_references_precede_referencing_rules(lib):
 
 
 def test_mac_rule_bit_partitions_are_disjoint_and_complete(lib):
+    def expression(name):
+        rule = lib.lookup(name)
+        return rule.get("test", rule.get("template-test"))
+
     digits = {
-        name: set(re.findall(r"== '([0-9a-f])'", lib.lookup(name)["test"]))
+        name: set(re.findall(r"== '([0-9a-f])'", expression(name)))
         for name in ("LocalMAC", "RealMAC", "InvalidMAC")
     }
+    assert digits["LocalMAC"] == set("26ae")
+    assert digits["RealMAC"] == set("048c")
+    assert digits["InvalidMAC"] == set("13579bdf")
     assert digits["LocalMAC"].isdisjoint(digits["RealMAC"])
     assert digits["LocalMAC"].isdisjoint(digits["InvalidMAC"])
     assert digits["RealMAC"].isdisjoint(digits["InvalidMAC"])
     assert digits["LocalMAC"] | digits["RealMAC"] | digits["InvalidMAC"] == set("0123456789abcdef")
 
 
-@pytest.mark.parametrize("name", ["RealMAC", "InvalidMAC"])
-def test_mac_unicast_rules_require_type_one_client_identifier(lib, name):
+@pytest.mark.parametrize(
+    ("name", "expression_key", "prefix"),
+    [
+        (
+            "LocalMAC",
+            "template-test",
+            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (",
+        ),
+        (
+            "RealMAC",
+            "template-test",
+            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (",
+        ),
+        (
+            "InvalidMAC",
+            "test",
+            "substring(option[61].hex, 0, 1) == 0x01 and (",
+        ),
+    ],
+)
+def test_mac_unicast_rules_require_type_one_client_identifier(lib, name, expression_key, prefix):
     rule = lib.lookup(name)
     assert rule is not None
-    assert rule["test"].startswith("substring(option[61].hex, 0, 1) == 0x01 and (")
+    assert rule[expression_key].startswith(prefix)
 
 
 def test_lookup_nonexistent_returns_none(lib):

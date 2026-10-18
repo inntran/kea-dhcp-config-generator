@@ -310,6 +310,13 @@ template expression. For segregation by a particular expanded value, use a
 generated `SPAWN_<template>_<value>` guard, such as
 `SPAWN_IoT_Generic_sensor`.
 
+The three `filters.yaml` rules (`LocalMAC`, `RealMAC`, and `InvalidMAC`) are
+always emitted first. All require option 61 type `0x01`. `LocalMAC` and
+`RealMAC` are template classes: matching clients belong to the template class
+and to a spawned `SPAWN_LocalMAC_PRL_<hex>` /
+`SPAWN_RealMAC_PRL_<hex>` class, where `<hex>` is the full lowercase option 55
+value, or `SPAWN_..._PRL_none` when option 55 is absent or empty.
+
 Pin `fingerprint_library_version` after validating a deployment. A mismatch
 with the installed rule library produces a warning. Unknown class names are
 errors, with a fuzzy suggestion when a close rule exists. Kea built-ins such as

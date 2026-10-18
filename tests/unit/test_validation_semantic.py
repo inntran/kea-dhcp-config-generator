@@ -553,7 +553,7 @@ def test_duplicate_and_builtin_user_classes_are_collected(tmp_path):
     assert any("built-in" in error.message for error in errors)
 
 
-@pytest.mark.parametrize("name", ["LocalMAC", "RealMAC_PRL"])
+@pytest.mark.parametrize("name", ["LocalMAC", "RealMAC"])
 def test_filter_rule_declarations_are_rejected(tmp_path, name):
     yaml_text = f"dhcp4:\n  client-classes:\n    - name: {name}\n"
     errors, _ = _run_class(tmp_path, yaml_text)

@@ -1,15 +1,15 @@
 - name: LocalMAC
-  test: "substring(hexstring(option[61].hex, ''), 3, 1) == '2' or substring(hexstring(option[61].hex, ''), 3, 1) == '6' or substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or substring(hexstring(option[61].hex, ''), 3, 1) == 'e'"
+  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '2' or substring(hexstring(option[61].hex, ''), 3, 1) == '6' or substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
   kea_version_min: "3.0"
   kea_version_max: null
-  source: "Detects locally administered MAC addresses via the LA bit in option 61 (Client Identifier)"
+  source: "Locally administered MAC in a type-1 option 61 (Client Identifier); spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
   validated_against: "3.2.1"
 
 - name: RealMAC
-  test: "substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '0' or substring(hexstring(option[61].hex, ''), 3, 1) == '4' or substring(hexstring(option[61].hex, ''), 3, 1) == '8' or substring(hexstring(option[61].hex, ''), 3, 1) == 'c')"
+  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '0' or substring(hexstring(option[61].hex, ''), 3, 1) == '4' or substring(hexstring(option[61].hex, ''), 3, 1) == '8' or substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
   kea_version_min: "3.0"
   kea_version_max: null
-  source: "Detects universally administered unicast MAC addresses in a type-1 option 61 (Client Identifier)"
+  source: "Universally administered unicast MAC in a type-1 option 61 (Client Identifier); spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
   validated_against: "3.2.1"
 
 - name: InvalidMAC
@@ -17,18 +17,4 @@
   kea_version_min: "3.0"
   kea_version_max: null
   source: "Detects MAC addresses with the multicast (I/G) bit set in a type-1 option 61 (Client Identifier)"
-  validated_against: "3.2.1"
-
-- name: LocalMAC_PRL
-  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and member('LocalMAC'), hexstring(option[55].hex, ''), '')"
-  kea_version_min: "3.0"
-  kea_version_max: null
-  source: "Spawns a class per full Parameter Request List (option 55) for locally administered MAC clients with a type-1 option 61"
-  validated_against: "3.2.1"
-
-- name: RealMAC_PRL
-  template-test: "ifelse(member('RealMAC'), hexstring(option[55].hex, ''), '')"
-  kea_version_min: "3.0"
-  kea_version_max: null
-  source: "Spawns a class per full Parameter Request List (option 55) for universally administered MAC clients with a type-1 option 61"
   validated_against: "3.2.1"
