@@ -103,8 +103,9 @@ kea-confgen --config <file.yaml> [options]
 
 | Option | Description |
 |--------|-------------|
-| `-c`, `--config PATH` | Path to the YAML service definition (required). |
+| `-c`, `--config PATH` | Path to the YAML service definition (required unless `--list-fingerprints`). |
 | `-o`, `--output PATH` | Directory to write generated files into (created if missing; default: `./output`). |
+| `--list-fingerprints` | Print the names of all bundled fingerprint rules and exit. |
 | `--overwrite` | Write the canonical `kea-<protocol>.conf` (overwriting it) instead of a timestamped filename. |
 | `--strict` | Promote warnings (e.g. a subnet with no catch-all pool) to errors. |
 | `--analysis` | Also write a human-readable analysis report to `kea-analysis-<ts>.txt`; its path is printed to stdout alongside the JSON paths. |
@@ -405,9 +406,9 @@ kea-confgen -c samples/dual-stack.yaml --overwrite
 
 Reference these names in a pool's `client-class`:
 
-`Android_12_14`, `HomeRouter`, `HuaweiAndroid`, `IoT_Generic`, `LocalMAC`,
-`OldAndroid`, `Tesla`, `VivoAndroid`, `WRT`, `Windows_10_11`, `Windows_10_Old`,
-`Windows_7`, `iOS_9_13`, `iOS_14_26`, `macOS`.
+`Android_12_14`, `CiscoAP`, `HomeRouter`, `HuaweiAndroid`, `IoT_Generic`,
+`LocalMAC`, `OldAndroid`, `Tesla`, `VivoAndroid`, `WRT`, `Windows_10_11`,
+`Windows_10_Old`, `Windows_7`, `iOS_9_13`, `iOS_14_26`, `macOS`.
 
 ## Use as a Python library
 

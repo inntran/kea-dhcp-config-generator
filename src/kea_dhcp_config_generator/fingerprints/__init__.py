@@ -52,6 +52,10 @@ class DHCPFingerprint:
         """
         return self._rules.get(name)
 
+    def names(self) -> list[str]:
+        """Return rule names in load order."""
+        return list(self._rules)
+
     def version(self) -> str:
         """Return the installed package version (used as fingerprint library version)."""
         return importlib.metadata.version("kea-dhcp-config-generator")

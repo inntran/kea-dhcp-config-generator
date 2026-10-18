@@ -11,3 +11,10 @@
   kea_version_max: null
   source: "DHCP PRL pattern validated from WRT-based router DHCP clients"
   validated_against: "3.2.1"
+
+- name: CiscoAP
+  test: "substring(option[60].text, 0, 8) == 'Cisco AP'"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Vendor class identifier (option 60) prefix for Cisco access points"
+  validated_against: "3.2.1"

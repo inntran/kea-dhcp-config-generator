@@ -3,6 +3,7 @@
 from typer.testing import CliRunner
 
 from kea_dhcp_config_generator.cli import app
+from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
 
 runner = CliRunner()
 
@@ -86,6 +87,31 @@ def test_no_config_argument_has_message():
     # P5: Typer's usage message always names the missing option
     combined = result.stdout + result.stderr
     assert "--config" in combined
+
+
+def test_list_fingerprints_exits_zero():
+    result = runner.invoke(app, ["--list-fingerprints"])
+    assert result.exit_code == 0
+
+
+def test_list_fingerprints_prints_names():
+    result = runner.invoke(app, ["--list-fingerprints"])
+    assert result.stdout.splitlines() == DHCPFingerprint().names()
+
+
+def test_list_fingerprints_works_without_config():
+    result = runner.invoke(app, ["--list-fingerprints"])
+    assert result.exit_code == 0
+
+
+def test_list_fingerprints_does_not_create_output_directory(tmp_path):
+    output = tmp_path / "not-created"
+    result = runner.invoke(
+        app,
+        ["--list-fingerprints", "--output", str(output)],
+    )
+    assert result.exit_code == 0
+    assert not output.exists()
 
 
 # ---------------------------------------------------------------------------

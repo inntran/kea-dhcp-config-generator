@@ -7,6 +7,7 @@ import typer
 import kea_dhcp_config_generator as api
 from kea_dhcp_config_generator import writer
 from kea_dhcp_config_generator.analysis import report as analysis_report
+from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
 from kea_dhcp_config_generator.validation.errors import (
     ConfigError,
     ConfigWarning,
@@ -45,11 +46,16 @@ def _format_warning(warning: ConfigWarning) -> str:
 
 @app.command()
 def main(
-    config: Path = typer.Option(
-        ...,
+    config: Path | None = typer.Option(
+        None,
         "--config",
         "-c",
-        help="Path to the YAML configuration file.",
+        help="Path to the YAML configuration file (required unless --list-fingerprints).",
+    ),
+    list_fingerprints: bool = typer.Option(
+        False,
+        "--list-fingerprints",
+        help="Print the names of all bundled fingerprint rules and exit.",
     ),
     overwrite: bool = typer.Option(
         False,
@@ -79,6 +85,14 @@ def main(
     ),
 ) -> None:
     """Generate Kea DHCPv4/DHCPv6 JSON configuration from YAML."""
+    if list_fingerprints:
+        for name in DHCPFingerprint().names():
+            typer.echo(name)
+        raise typer.Exit(code=0)
+
+    if config is None:
+        raise typer.BadParameter("Missing option.", param_hint="'--config' / '-c'")
+
     try:
         validated_config, errors, warnings, library = api._collect_validation_state(config, strict)
     except KeaConfigError as exc:

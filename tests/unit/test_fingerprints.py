@@ -16,6 +16,11 @@ def test_instantiation_loads_at_least_ten_rules(lib):
     assert len(lib._rules) >= 10
 
 
+def test_names_returns_all_rule_names_in_load_order(lib):
+    assert lib.names() == list(lib._rules)
+    assert "Windows_10_11" in lib.names()
+
+
 def test_lookup_existing_rule_returns_dict(lib):
     """AC #2: lookup returns a dict (not None) for a known rule."""
     result = lib.lookup("iOS_14_26")
@@ -65,6 +70,12 @@ def test_ios_14_26_rule_has_updated_prl_patterns_and_provenance(lib):
         "option[55].hex == 0x017903060f7277fc"
     )
     assert rule["source"] == "DHCP PRL patterns validated from iOS 14–26 devices"
+
+
+def test_cisco_ap_rule_has_expected_test_expression(lib):
+    rule = lib.lookup("CiscoAP")
+    assert rule is not None
+    assert rule["test"] == "substring(option[60].text, 0, 8) == 'Cisco AP'"
 
 
 def test_lookup_nonexistent_returns_none(lib):
