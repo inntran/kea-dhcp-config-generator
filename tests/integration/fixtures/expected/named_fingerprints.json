@@ -21,11 +21,11 @@
       },
       {
         "name": "LocalMAC_PRL",
-        "template-test": "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '2' or substring(hexstring(option[61].hex, ''), 3, 1) == '6' or substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), hexstring(option[55].hex, ''), '')"
+        "template-test": "ifelse(substring(option[61].hex, 0, 1) == 0x01 and member('LocalMAC'), hexstring(option[55].hex, ''), '')"
       },
       {
         "name": "RealMAC_PRL",
-        "template-test": "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '0' or substring(hexstring(option[61].hex, ''), 3, 1) == '4' or substring(hexstring(option[61].hex, ''), 3, 1) == '8' or substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), hexstring(option[55].hex, ''), '')"
+        "template-test": "ifelse(member('RealMAC'), hexstring(option[55].hex, ''), '')"
       },
       {
         "name": "Android_12_14",

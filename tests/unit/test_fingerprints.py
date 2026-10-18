@@ -118,21 +118,12 @@ def test_cisco_ap_rule_has_expected_test_expression(lib):
             "LocalMAC_PRL",
             "template-test",
             "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
-            "(substring(hexstring(option[61].hex, ''), 3, 1) == '2' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '6' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), "
-            "hexstring(option[55].hex, ''), '')",
+            "member('LocalMAC'), hexstring(option[55].hex, ''), '')",
         ),
         (
             "RealMAC_PRL",
             "template-test",
-            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
-            "(substring(hexstring(option[61].hex, ''), 3, 1) == '0' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '4' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '8' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), "
-            "hexstring(option[55].hex, ''), '')",
+            "ifelse(member('RealMAC'), hexstring(option[55].hex, ''), '')",
         ),
     ],
 )
@@ -142,15 +133,21 @@ def test_mac_rule_lookup_returns_exact_expression(lib, name, expression_key, exp
     assert rule[expression_key] == expression
 
 
-def test_mac_prl_templates_stay_in_sync_with_base_rules(lib):
-    assert lib.lookup("LocalMAC_PRL")["template-test"] == (
-        f"ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
-        f"({lib.lookup('LocalMAC')['test']}), "
-        "hexstring(option[55].hex, ''), '')"
-    )
-    assert lib.lookup("RealMAC_PRL")["template-test"] == (
-        f"ifelse({lib.lookup('RealMAC')['test']}, hexstring(option[55].hex, ''), '')"
-    )
+def test_filter_member_references_precede_referencing_rules(lib):
+    names = lib.filter_names()
+    name_indices = {name: index for index, name in enumerate(names)}
+    for index, name in enumerate(names):
+        rule = lib.lookup(name)
+        assert rule is not None
+        for expression_key in ("test", "template-test"):
+            expression = rule.get(expression_key, "")
+            for referenced_name in re.findall(r"member\('([^']+)'\)", expression):
+                assert referenced_name in name_indices, (
+                    f"Rule '{name}' references unknown filter '{referenced_name}'"
+                )
+                assert name_indices[referenced_name] < index, (
+                    f"Rule '{name}' references '{referenced_name}' before it is defined"
+                )
 
 
 def test_mac_rule_bit_partitions_are_disjoint_and_complete(lib):
