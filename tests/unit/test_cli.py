@@ -1,11 +1,18 @@
 """Unit tests for cli.py — I/O contract, exit codes, and error routing."""
 
+import pytest
 from typer.testing import CliRunner
 
 from kea_dhcp_config_generator.cli import app
 from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_default_output(tmp_path, monkeypatch):
+    """Run each test from tmp_path so the default ./output never lands in the repo."""
+    monkeypatch.chdir(tmp_path)
 
 
 # ---------------------------------------------------------------------------
