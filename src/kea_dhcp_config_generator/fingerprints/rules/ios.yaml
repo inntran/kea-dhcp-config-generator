@@ -1,5 +1,11 @@
 - name: iOS_14_26
-  test: "option[55].hex == 0x017903060f6c7277a2fc or option[55].hex == 0x017903060f6c7277fc or option[55].hex == 0x017903060f7277fc"
+  # test_conditions: is rendered to a one-line Kea test; see README "Authoring fingerprint rules"
+  test_conditions:
+    expression: option[55].hex
+    equals_any_of:
+      - "0x017903060f6c7277a2fc"  # added with iOS 26
+      - "0x017903060f6c7277fc"    # iOS 14–17 (reference config)
+      - "0x017903060f7277fc"      # iOS 14–17 (reference config)
   kea_version_min: "3.0"
   kea_version_max: null
   source: "DHCP PRL patterns validated from iOS 14–26 devices"

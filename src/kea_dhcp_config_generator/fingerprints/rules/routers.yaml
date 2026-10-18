@@ -1,5 +1,11 @@
 - name: HomeRouter
-  test: "option[55].hex == 0x0103060f2b2c2e2f2179f9 or option[55].hex == 0x0103060f2179f9 or option[55].hex == 0x0103060c0f1c2a2b3c8a"
+  # test_conditions: is rendered to a one-line Kea test; see README "Authoring fingerprint rules"
+  test_conditions:
+    expression: option[55].hex
+    equals_any_of:
+      - "0x0103060f2b2c2e2f2179f9"
+      - "0x0103060f2179f9"
+      - "0x0103060c0f1c2a2b3c8a"
   kea_version_min: "3.0"
   kea_version_max: null
   source: "DHCP PRL patterns validated from consumer home routers"

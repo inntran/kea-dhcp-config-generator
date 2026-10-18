@@ -13,6 +13,7 @@ import pytest
 
 from kea_dhcp_config_generator import generate
 from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
+from kea_dhcp_config_generator.fingerprints.match import render_match
 
 IMAGE = "localhost/kea-test:3.2"
 SAMPLES_DIR = Path(__file__).resolve().parents[2] / "samples"
@@ -160,6 +161,63 @@ def test_name_only_overrides_for_all_fingerprint_rules_pass_kea_config_check(
     )
     output = checked.stdout + checked.stderr
     assert checked.returncode == 0, f"kea-dhcp4 rejected bundled rule overrides:\n{output}"
+    assert "ERROR" not in output
+    assert "DEPRECATED" not in output
+
+
+@pytest.mark.kea
+def test_rendered_test_conditions_tree_passes_kea_config_check(
+    tmp_path: Path, kea_runtime_available: None
+) -> None:
+    """A nested all_of/any_of/not/expression-equals_any_of tree renders for Kea."""
+    test = render_match(
+        {
+            "all_of": [
+                "substring(option[61].hex, 0, 1) == 0x01",
+                {
+                    "any_of": [
+                        {
+                            "expression": "option[55].hex",
+                            "equals_any_of": ["0x0103060f", "0x0103060c"],
+                        }
+                    ]
+                },
+                {"not": "option[60].text == 'test'"},
+            ]
+        },
+        where="runtime test_conditions",
+    )
+    source = tmp_path / "test-conditions-tree.yaml"
+    source.write_text(
+        "dhcp4:\n  client-classes:\n    - name: MatchTree\n"
+        f'      test: "{test}"\n'
+        "  subnets:\n    - subnet: 192.0.2.0/24\n",
+        encoding="utf-8",
+    )
+    result = generate(source, output_dir=tmp_path, overwrite=True)
+    assert result.dhcp4_path is not None
+    runtime_config_path = _runtime_check_config(result.dhcp4_path, "Dhcp4")
+    checked = subprocess.run(
+        [
+            "podman",
+            "run",
+            "--rm",
+            "--cap-add=NET_BIND_SERVICE,NET_RAW",
+            "-v",
+            f"{tmp_path}:/cfg:ro,Z",
+            "-v",
+            f"{SECRETS_DIR}:/etc/kea/secrets:ro,Z",
+            IMAGE,
+            "kea-dhcp4",
+            "-t",
+            f"/cfg/{runtime_config_path.name}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = checked.stdout + checked.stderr
+    assert checked.returncode == 0, f"kea-dhcp4 rejected rendered test_conditions tree:\n{output}"
     assert "ERROR" not in output
     assert "DEPRECATED" not in output
 

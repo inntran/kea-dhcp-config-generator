@@ -2,6 +2,8 @@
 
 DHCPFingerprint loads bundled YAML rule files and provides name-based lookup,
 fuzzy matching for typo correction, and version pinning validation.
+Rules may author a YAML condition tree under 'test_conditions'; it is rendered to the
+one-line Kea 'test' string at load time (see match.py).
 
 Story scope:
   3.1: rule files + lookup()
@@ -16,9 +18,25 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
+from kea_dhcp_config_generator.fingerprints.match import render_match
 from kea_dhcp_config_generator.validation.errors import ConfigWarning
 
 FILTERS_FILE_NAME = "filters.yaml"
+
+
+def _normalize_rule(rule: dict, source: str) -> dict:
+    """Render a 'test_conditions' tree into rule['test'] in place; source is the rule file name."""
+    if "test_conditions" in rule:
+        name = rule.get("name")
+        if "test" in rule or "template-test" in rule:
+            raise ValueError(
+                f"{source}: rule '{name}' must not combine 'test_conditions' "
+                "with 'test' or 'template-test'"
+            )
+        rule["test"] = render_match(
+            rule["test_conditions"], where=f"{source}: rule '{name}' test_conditions"
+        )
+    return rule
 
 
 class DHCPFingerprint:
@@ -46,6 +64,7 @@ class DHCPFingerprint:
                 rules = yaml.load(f)
             if rules:
                 for rule in rules:
+                    _normalize_rule(rule, rule_file.name)
                     self._rules[rule["name"]] = rule
                     if rule_file.name == FILTERS_FILE_NAME:
                         self._filter_names.append(rule["name"])

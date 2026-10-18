@@ -423,6 +423,38 @@ are template classes, so a matching client is a member of `LocalMAC` or
 `SPAWN_RealMAC_PRL_<hex>` class (`<hex>` is the full, lowercase option 55
 value), or `SPAWN_..._PRL_none` when option 55 is absent or empty.
 
+### Authoring fingerprint rules
+
+A bundled rule has either a one-line `test` string (or `template-test`) or a
+`test_conditions` condition tree. The tree is rendered to the one-line Kea
+`test` string when the library loads; a rule may not combine `test_conditions`
+with `test` or `template-test`.
+
+Node forms:
+
+- `"expr"`: a Kea expression, used verbatim.
+- `{all_of: [node, ...]}` / `{any_of: [node, ...]}`: terms joined with `and` / `or`.
+- `{not: node}`: `not (...)`.
+- `{expression: expr, equals_any_of: [item, ...]}`: `expr == item` terms joined with `or`.
+
+```yaml
+test_conditions:
+  all_of:
+    - "substring(option[61].hex, 0, 1) == 0x01"
+    - expression: option[55].hex
+      equals_any_of:
+        - "0x0103060f"  # comment on one pattern
+        - "0x0103060c"
+    - not: "option[60].text == 'test'"
+```
+
+renders to `substring(option[61].hex, 0, 1) == 0x01 and (option[55].hex ==
+0x0103060f or option[55].hex == 0x0103060c) and not (option[60].text ==
+'test')`. Nested multi-term groups are parenthesized automatically.
+
+Quote hex values (`"0x0103"`): unquoted, YAML parses them as integers and
+rendering fails. YAML comments are allowed anywhere in the tree.
+
 ## Use as a Python library
 
 ```python

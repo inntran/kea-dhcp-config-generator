@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
+from kea_dhcp_config_generator.fingerprints import DHCPFingerprint, _normalize_rule
 
 
 @pytest.fixture(scope="module")
@@ -318,3 +318,29 @@ def test_fuzzy_match_returns_list(lib):
     """Type contract: fuzzy_match always returns a list (never None)."""
     result = lib.fuzzy_match("any_name")
     assert isinstance(result, list)
+
+
+def test_test_conditions_rules_render_golden_test_strings(lib):
+    assert lib.lookup("iOS_14_26")["test"] == (
+        "option[55].hex == 0x017903060f6c7277a2fc or "
+        "option[55].hex == 0x017903060f6c7277fc or "
+        "option[55].hex == 0x017903060f7277fc"
+    )
+    assert lib.lookup("HomeRouter")["test"] == (
+        "option[55].hex == 0x0103060f2b2c2e2f2179f9 or "
+        "option[55].hex == 0x0103060f2179f9 or "
+        "option[55].hex == 0x0103060c0f1c2a2b3c8a"
+    )
+
+
+def test_normalize_rule_renders_test_conditions_and_keeps_them():
+    rule = {"name": "R", "test_conditions": {"all_of": ["a == 1", "b == 2"]}}
+    assert _normalize_rule(rule, "x.yaml")["test"] == "a == 1 and b == 2"
+    assert rule["test_conditions"] == {"all_of": ["a == 1", "b == 2"]}
+
+
+@pytest.mark.parametrize("other", ["test", "template-test"])
+def test_normalize_rule_rejects_test_conditions_with_test(other):
+    rule = {"name": "Dup", "test_conditions": "a == 1", other: "b == 2"}
+    with pytest.raises(ValueError, match=r"x\.yaml.*'Dup'|'Dup'.*x\.yaml"):
+        _normalize_rule(rule, "x.yaml")
