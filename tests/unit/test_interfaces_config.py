@@ -22,20 +22,14 @@ def test_interfaces_config_multiple_interfaces():
 
 def test_interfaces_config_with_socket_type():
     """Interfaces with socket type."""
-    data = {
-        "interfaces": ["eth0"],
-        "dhcp-socket-type": "udp"
-    }
+    data = {"interfaces": ["eth0"], "dhcp-socket-type": "udp"}
     model = InterfacesConfigModel(**data)
     assert model.dhcp_socket_type == "udp"
 
 
 def test_interfaces_config_with_outbound():
     """Interfaces with outbound interface."""
-    data = {
-        "interfaces": ["eth0"],
-        "outbound-interface": "eth1"
-    }
+    data = {"interfaces": ["eth0"], "outbound-interface": "eth1"}
     model = InterfacesConfigModel(**data)
     assert model.outbound_interface == "eth1"
 

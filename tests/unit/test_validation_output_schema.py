@@ -41,7 +41,7 @@ def test_schema_version_constant_matches_file():
     """AC #2, AC #10: SCHEMA_VERSION constant equals trimmed VERSION file."""
     raw = (files("kea_dhcp_config_generator") / "_schema" / "VERSION").read_text(encoding="utf-8")
     assert raw.strip() == output_schema.SCHEMA_VERSION
-    assert output_schema.SCHEMA_VERSION == "3.0.4"
+    assert output_schema.SCHEMA_VERSION == "3.2.1"
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +157,107 @@ def test_validate_dhcp4_rejects_invalid_subnet_pool_type(tmp_path):
     with pytest.raises(ConfigError) as excinfo:
         output_schema.validate_dhcp4(bad)
     assert excinfo.value.yaml_path == "Dhcp4.subnet4[0].pools[0].pool"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("next-server", 42),
+        ("server-hostname", False),
+        ("boot-file-name", 42),
+    ],
+)
+def test_dhcp4_schema_rejects_wrong_boot_field_types(key, value):
+    with pytest.raises(ConfigError):
+        output_schema.validate_dhcp4({"Dhcp4": {key: value}})
+
+
+@pytest.mark.parametrize(
+    "dhcp4",
+    [
+        {"authoritative": "yes"},
+        {"multi-threading": {"enable-multi-threading": "yes"}},
+        {"multi-threading": {"enable-multi-threading": True, "packet-queue-size": -1}},
+        {"compatibility": {"exclude-first-last-24": "yes"}},
+        {"compatibility": {"unknown-setting": True}},
+        {"option-def": [{"name": "custom", "code": 255, "type": "string"}]},
+        {"client-classes": [{"name": "Custom", "test": True}]},
+        {"client-classes": [{"name": "Custom", "test": "true", "template-test": "true"}]},
+        {"client-classes": [{"name": "Bad'Name"}]},
+        {"subnet4": [{"subnet": "10.0.0.0/24", "allocator": "unknown"}]},
+        {"subnet4": [{"subnet": "10.0.0.0/24", "pools": [{"pool": "x", "pool-id": -1}]}]},
+        {"loggers": ["not-an-object"]},
+    ],
+)
+def test_dhcp4_schema_rejects_wrong_wp23_field_types(dhcp4):
+    with pytest.raises(ConfigError):
+        output_schema.validate_dhcp4({"Dhcp4": dhcp4})
+
+
+def test_control_socket_schema_rejects_wrong_authentication_field_types():
+    with pytest.raises(ConfigError):
+        output_schema.validate_dhcp4(
+            {
+                "Dhcp4": {
+                    "control-sockets": [
+                        {
+                            "socket-type": "http",
+                            "authentication": {"type": "basic", "clients": "not-a-list"},
+                        }
+                    ]
+                }
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("validator", "root", "invalid_client"),
+    [
+        (output_schema.validate_dhcp4, "Dhcp4", {"user": "kea-api", "password": "secret"}),
+        (output_schema.validate_dhcp4, "Dhcp4", {}),
+        (output_schema.validate_dhcp4, "Dhcp4", {"user-file": "kea-api-user"}),
+        (output_schema.validate_dhcp6, "Dhcp6", {"user": "kea-api", "password": "secret"}),
+        (output_schema.validate_dhcp6, "Dhcp6", {}),
+        (output_schema.validate_dhcp6, "Dhcp6", {"user-file": "kea-api-user"}),
+    ],
+)
+def test_control_socket_schema_accepts_file_credentials_and_rejects_invalid_clients(
+    validator, root, invalid_client
+):
+    config = {
+        root: {
+            "control-sockets": [
+                {
+                    "socket-type": "http",
+                    "authentication": {
+                        "type": "basic",
+                        "clients": [{"password-file": "kea-api-credentials"}],
+                    },
+                }
+            ]
+        }
+    }
+    assert validator(config) is None
+
+    config[root]["control-sockets"][0]["authentication"]["clients"] = [invalid_client]
+    with pytest.raises(ConfigError):
+        validator(config)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("trust-anchor", 42),
+        ("cert-file", 42),
+        ("key-file", 42),
+        ("cert-required", "yes"),
+    ],
+)
+def test_control_socket_schema_rejects_wrong_tls_field_types(key, value):
+    with pytest.raises(ConfigError):
+        output_schema.validate_dhcp6(
+            {"Dhcp6": {"control-sockets": [{"socket-type": "unix", key: value}]}}
+        )
 
 
 # ---------------------------------------------------------------------------

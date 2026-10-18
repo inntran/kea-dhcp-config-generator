@@ -62,6 +62,27 @@ def test_global_timers_appear_with_hyphenated_keys():
     assert dhcp4["rebind-timer"] == 1800
 
 
+def test_global_boot_fields_follow_timers():
+    config = _cfg(
+        {
+            "valid-lifetime": 3600,
+            "next-server": "10.0.1.5",
+            "server-hostname": "pxe.example.com",
+            "boot-file-name": "bootx64.efi",
+            "subnets": [_minimal_subnet()],
+        }
+    )
+    dhcp4 = build(config)["Dhcp4"]
+    assert [
+        key for key in dhcp4 if key in {"next-server", "server-hostname", "boot-file-name"}
+    ] == [
+        "next-server",
+        "server-hostname",
+        "boot-file-name",
+    ]
+    assert dhcp4["next-server"] == "10.0.1.5"
+
+
 def test_global_dns_servers_appear_in_option_data():
     """AC #1: dns-servers is converted to a domain-name-servers option-data entry."""
     config = _cfg(
@@ -672,6 +693,57 @@ def test_subnet_key_order():
         "pools",
     ]
     assert subnet_keys == expected_order
+
+
+def test_subnet_and_reservation_boot_fields_are_emitted_in_kea_order():
+    config = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "next-server": "10.0.1.5",
+                    "server-hostname": "pxe.example.com",
+                    "boot-file-name": "pxelinux.0",
+                    "reservations": [
+                        {
+                            "hw-address": "aa:bb:cc:dd:ee:ff",
+                            "ip-address": "10.0.1.10",
+                            "hostname": "pxe-client",
+                            "next-server": "10.0.1.6",
+                            "server-hostname": "client-pxe",
+                            "boot-file-name": "client.efi",
+                            "option-data": [{"name": "routers", "data": "10.0.1.1"}],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    subnet = build(config)["Dhcp4"]["subnet4"][0]
+    reservation = subnet["reservations"][0]
+    assert subnet["next-server"] == "10.0.1.5"
+    assert subnet["server-hostname"] == "pxe.example.com"
+    assert subnet["boot-file-name"] == "pxelinux.0"
+    assert list(subnet)[2:5] == ["next-server", "server-hostname", "boot-file-name"]
+    assert reservation["next-server"] == "10.0.1.6"
+    assert reservation["server-hostname"] == "client-pxe"
+    assert reservation["boot-file-name"] == "client.efi"
+    assert list(reservation) == [
+        "hw-address",
+        "ip-address",
+        "hostname",
+        "next-server",
+        "server-hostname",
+        "boot-file-name",
+        "option-data",
+    ]
+
+
+def test_next_server_must_be_an_ipv4_address():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="IPv4"):
+        _cfg({"next-server": "not-an-ip", "subnets": []})
 
 
 def test_pool_key_order_with_client_class():
@@ -1294,17 +1366,17 @@ def _pool_with_class(class_name: str) -> dict:
 
 def test_build_accepts_fingerprint_library_kwarg(fp_lib):
     """AC #1: build() accepts fingerprint_library kwarg without TypeError."""
-    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_17")])]})
+    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_26")])]})
     result = build(config, fingerprint_library=fp_lib)
     assert "Dhcp4" in result
 
 
 def test_test_expression_class_emits_test_field(fp_lib):
     """AC #2: test-expression rule → client-classes entry has 'test', no 'template-test'."""
-    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_17")])]})
+    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_26")])]})
     result = build(config, fingerprint_library=fp_lib)
     classes = result["Dhcp4"]["client-classes"]
-    ios_entry = next(e for e in classes if e["name"] == "iOS_14_17")
+    ios_entry = next(e for e in classes if e["name"] == "iOS_14_26")
     assert "test" in ios_entry
     assert "template-test" not in ios_entry
 
@@ -1340,14 +1412,14 @@ def test_class_order_first_occurrence_yaml_order(fp_lib):
     config = _cfg(
         {
             "subnets": [
-                {"subnet": "10.0.1.0/24", "pools": [_pool_with_class("iOS_14_17")]},
+                {"subnet": "10.0.1.0/24", "pools": [_pool_with_class("iOS_14_26")]},
                 {"subnet": "10.0.2.0/24", "pools": [_pool_with_class("Windows_10_11")]},
             ]
         }
     )
     result = build(config, fingerprint_library=fp_lib)
     names = [e["name"] for e in result["Dhcp4"]["client-classes"]]
-    assert names.index("iOS_14_17") < names.index("Windows_10_11")
+    assert names.index("iOS_14_26") < names.index("Windows_10_11")
 
 
 def test_subnet_client_class_emitted_as_top_level_entry(fp_lib):
@@ -1375,14 +1447,14 @@ def test_subnet_client_class_precedes_later_pool_class(fp_lib):
                 {
                     "subnet": "10.0.1.0/24",
                     "client-class": "Windows_10_11",
-                    "pools": [_pool_with_class("iOS_14_17")],
+                    "pools": [_pool_with_class("iOS_14_26")],
                 }
             ]
         }
     )
     result = build(config, fingerprint_library=fp_lib)
     names = [e["name"] for e in result["Dhcp4"]["client-classes"]]
-    assert names == ["Windows_10_11", "iOS_14_17"]
+    assert names == ["Windows_10_11", "iOS_14_26"]
 
 
 def test_custom_subnet_client_class_does_not_emit_top_level_entry(fp_lib):
@@ -1439,7 +1511,7 @@ def test_catchall_generated_for_mixed_subnet(fp_lib):
                 {
                     "subnet": "10.0.1.0/24",
                     "pools": [
-                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_17"},
+                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_26"},
                         {"range": "10.0.1.60 - 10.0.1.200"},
                     ],
                 }
@@ -1449,7 +1521,7 @@ def test_catchall_generated_for_mixed_subnet(fp_lib):
     result = build(config, fingerprint_library=fp_lib)
     classes = result["Dhcp4"]["client-classes"]
     # CatchAll is the LAST entry (member() needs its referents evaluated first).
-    assert classes[-1] == {"name": "CatchAll_1", "test": "not member('iOS_14_17')"}
+    assert classes[-1] == {"name": "CatchAll_1", "test": "not member('iOS_14_26')"}
     pools = result["Dhcp4"]["subnet4"][0]["pools"]
     assert pools[1]["client-classes"] == ["CatchAll_1"]
 
@@ -1506,7 +1578,7 @@ def test_catchall_allows_library_resolved_guard_class(fp_lib):
                 {
                     "subnet": "10.0.1.0/24",
                     "pools": [
-                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_17"},
+                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_26"},
                         {"range": "10.0.1.60 - 10.0.1.200"},
                     ],
                 }
@@ -1514,10 +1586,10 @@ def test_catchall_allows_library_resolved_guard_class(fp_lib):
         }
     )
     result = build(config, fingerprint_library=fp_lib)
-    # iOS_14_17 is defined (library rule) and referenced by the CatchAll.
+    # iOS_14_26 is defined (library rule) and referenced by the CatchAll.
     names = [c["name"] for c in result["Dhcp4"]["client-classes"]]
-    assert "iOS_14_17" in names
-    assert _catchall_entries(result) == [{"name": "CatchAll_1", "test": "not member('iOS_14_17')"}]
+    assert "iOS_14_26" in names
+    assert _catchall_entries(result) == [{"name": "CatchAll_1", "test": "not member('iOS_14_26')"}]
 
 
 def test_catchall_allows_builtin_guard_class():
@@ -1540,6 +1612,28 @@ def test_catchall_allows_builtin_guard_class():
     result = build(config)  # no library; KNOWN is built-in
     assert _catchall_entries(result) == [{"name": "CatchAll_1", "test": "not member('KNOWN')"}]
     assert result["Dhcp4"]["subnet4"][0]["pools"][1]["client-classes"] == ["CatchAll_1"]
+
+
+def test_catchall_allows_user_defined_guard_class():
+    config = _cfg(
+        {
+            "client-classes": [{"name": "LocalClass", "test": "option[60].text"}],
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [
+                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "LocalClass"},
+                        {"range": "10.0.1.60 - 10.0.1.100"},
+                    ],
+                }
+            ],
+        }
+    )
+    result = build(config)
+    assert result["Dhcp4"]["client-classes"][-1] == {
+        "name": "CatchAll_1",
+        "test": "not member('LocalClass')",
+    }
 
 
 def test_no_catchall_when_all_pools_guarded():
@@ -1576,7 +1670,7 @@ def test_catchall_per_subnet_named_by_assigned_id(fp_lib):
                 {
                     "subnet": "10.0.1.0/24",
                     "pools": [
-                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_17"},
+                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_26"},
                         {"range": "10.0.1.60 - 10.0.1.200"},
                     ],
                 },
@@ -1670,7 +1764,7 @@ def test_catchall_generation_is_deterministic(fp_lib):
                 {
                     "subnet": "10.0.1.0/24",
                     "pools": [
-                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_17"},
+                        {"range": "10.0.1.10 - 10.0.1.50", "client-class": "iOS_14_26"},
                         {"range": "10.0.1.60 - 10.0.1.100", "client-class": "macOS"},
                         {"range": "10.0.1.110 - 10.0.1.200"},
                     ],
@@ -1713,17 +1807,17 @@ def test_no_client_classes_key_when_no_pool_has_client_class(fp_lib):
 def test_backward_compatibility_no_fingerprint_library():
     """Backward compat: build(config) without fingerprint_library — no top-level client-classes;
     pool client-classes list form still emitted (pre-existing Story 2.2 behavior)."""
-    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_17")])]})
+    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_26")])]})
     result = build(config)  # no fingerprint_library kwarg
     dhcp4 = result["Dhcp4"]
     assert "client-classes" not in dhcp4
     pool = dhcp4["subnet4"][0]["pools"][0]
-    assert pool["client-classes"] == ["iOS_14_17"]
+    assert pool["client-classes"] == ["iOS_14_26"]
 
 
 def test_key_order_client_classes_before_subnet4(fp_lib):
     """Key ordering: client-classes appears before subnet4 in Dhcp4 dict."""
-    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_17")])]})
+    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("iOS_14_26")])]})
     result = build(config, fingerprint_library=fp_lib)
     keys = list(result["Dhcp4"].keys())
     assert keys.index("client-classes") < keys.index("subnet4")
@@ -1740,17 +1834,25 @@ def test_build_dhcp4_with_control_socket():
         GlobalConfig,
     )
 
-    config = GlobalConfig.model_validate({
-        "dhcp4": {
-            "valid-lifetime": 3600,
-            "control-sockets": [
-                {"socket-type": "http", "socket-address": "127.0.0.1", "socket-port": 8004}
-            ],
-            "subnets": [
-                {"subnet": "10.0.0.0/24"}
-            ]
+    config = GlobalConfig.model_validate(
+        {
+            "dhcp4": {
+                "valid-lifetime": 3600,
+                "control-sockets": [
+                    {
+                        "socket-type": "http",
+                        "socket-address": "127.0.0.1",
+                        "socket-port": 8004,
+                        "authentication": {
+                            "type": "basic",
+                            "clients": [{"password-file": "kea-api-credentials"}],
+                        },
+                    }
+                ],
+                "subnets": [{"subnet": "10.0.0.0/24"}],
+            }
         }
-    })
+    )
     result = build(config)
     assert "control-sockets" in result["Dhcp4"]
     assert result["Dhcp4"]["control-sockets"][0]["socket-type"] == "http"
@@ -1759,22 +1861,22 @@ def test_build_dhcp4_with_control_socket():
 
 def test_build_dhcp4_with_lease_database():
     """Lease database appears in output."""
-    config = GlobalConfig.model_validate({
-        "dhcp4": {
-            "valid-lifetime": 3600,
-            "lease-database": {
-                "type": "postgresql",
-                "name": "kea",
-                "host": "db.example.com",
-                "port": 5432,
-                "user": "kea",
-                "password": "secret"
-            },
-            "subnets": [
-                {"subnet": "10.0.0.0/24"}
-            ]
+    config = GlobalConfig.model_validate(
+        {
+            "dhcp4": {
+                "valid-lifetime": 3600,
+                "lease-database": {
+                    "type": "postgresql",
+                    "name": "kea",
+                    "host": "db.example.com",
+                    "port": 5432,
+                    "user": "kea",
+                    "password": "secret",
+                },
+                "subnets": [{"subnet": "10.0.0.0/24"}],
+            }
         }
-    })
+    )
     result = build(config)
     assert "lease-database" in result["Dhcp4"]
     assert result["Dhcp4"]["lease-database"]["type"] == "postgresql"
@@ -1783,12 +1885,12 @@ def test_build_dhcp4_with_lease_database():
 
 def test_control_socket_with_only_socket_type():
     """Control socket with only socket-type and required socket-name."""
-    config = _cfg({
-        "control-sockets": [
-            {"socket-type": "unix", "socket-name": "/run/kea/control"}
-        ],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "control-sockets": [{"socket-type": "unix", "socket-name": "/run/kea/control"}],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     cs = result["Dhcp4"]["control-sockets"][0]
     assert cs["socket-type"] == "unix"
@@ -1799,12 +1901,12 @@ def test_control_socket_with_only_socket_type():
 
 def test_control_socket_with_socket_name():
     """Control socket with socket-name (unix domain socket)."""
-    config = _cfg({
-        "control-sockets": [
-            {"socket-type": "unix", "socket-name": "/run/kea/control"}
-        ],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "control-sockets": [{"socket-type": "unix", "socket-name": "/run/kea/control"}],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     cs = result["Dhcp4"]["control-sockets"][0]
     assert cs["socket-type"] == "unix"
@@ -1814,13 +1916,23 @@ def test_control_socket_with_socket_name():
 
 def test_multiple_control_sockets():
     """Multiple control sockets all appear."""
-    config = _cfg({
-        "control-sockets": [
-            {"socket-type": "http", "socket-address": "127.0.0.1", "socket-port": 8004},
-            {"socket-type": "unix", "socket-name": "/run/kea/control"},
-        ],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "control-sockets": [
+                {
+                    "socket-type": "http",
+                    "socket-address": "127.0.0.1",
+                    "socket-port": 8004,
+                    "authentication": {
+                        "type": "basic",
+                        "clients": [{"password-file": "kea-api-credentials"}],
+                    },
+                },
+                {"socket-type": "unix", "socket-name": "/run/kea/control"},
+            ],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     assert len(result["Dhcp4"]["control-sockets"]) == 2
     assert result["Dhcp4"]["control-sockets"][0]["socket-type"] == "http"
@@ -1829,14 +1941,16 @@ def test_multiple_control_sockets():
 
 def test_interfaces_config_with_all_fields():
     """Interfaces config with all optional fields."""
-    config = _cfg({
-        "interfaces-config": {
-            "interfaces": ["eth0", "eth1"],
-            "dhcp-socket-type": "udp",
-            "outbound-interface": "eth0",
-        },
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "interfaces-config": {
+                "interfaces": ["eth0", "eth1"],
+                "dhcp-socket-type": "udp",
+                "outbound-interface": "eth0",
+            },
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     iface_cfg = result["Dhcp4"]["interfaces-config"]
     assert iface_cfg["interfaces"] == ["eth0", "eth1"]
@@ -1846,12 +1960,14 @@ def test_interfaces_config_with_all_fields():
 
 def test_interfaces_config_minimal():
     """Interfaces config with only required interfaces field."""
-    config = _cfg({
-        "interfaces-config": {
-            "interfaces": ["eth0"],
-        },
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "interfaces-config": {
+                "interfaces": ["eth0"],
+            },
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     iface_cfg = result["Dhcp4"]["interfaces-config"]
     assert iface_cfg["interfaces"] == ["eth0"]
@@ -1861,12 +1977,14 @@ def test_interfaces_config_minimal():
 
 def test_lease_database_sqlite():
     """Lease database with SQLite (minimal type)."""
-    config = _cfg({
-        "lease-database": {
-            "type": "memfile",
-        },
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "lease-database": {
+                "type": "memfile",
+            },
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     db = result["Dhcp4"]["lease-database"]
     assert db["type"] == "memfile"
@@ -1876,13 +1994,15 @@ def test_lease_database_sqlite():
 
 def test_lease_database_with_persist():
     """Lease database with persist flag."""
-    config = _cfg({
-        "lease-database": {
-            "type": "memfile",
-            "persist": True,
-        },
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "lease-database": {
+                "type": "memfile",
+                "persist": True,
+            },
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     db = result["Dhcp4"]["lease-database"]
     assert db["type"] == "memfile"
@@ -1891,17 +2011,19 @@ def test_lease_database_with_persist():
 
 def test_lease_database_mysql():
     """Lease database with MySQL connection parameters."""
-    config = _cfg({
-        "lease-database": {
-            "type": "mysql",
-            "name": "kea_db",
-            "host": "db.example.com",
-            "port": 3306,
-            "user": "kea_user",
-            "password": "secret_pass",
-        },
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "lease-database": {
+                "type": "mysql",
+                "name": "kea_db",
+                "host": "db.example.com",
+                "port": 3306,
+                "user": "kea_user",
+                "password": "secret_pass",
+            },
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     db = result["Dhcp4"]["lease-database"]
     assert db["type"] == "mysql"
@@ -1914,15 +2036,17 @@ def test_lease_database_mysql():
 
 def test_hooks_libraries_with_parameters():
     """Hooks libraries with parameters."""
-    config = _cfg({
-        "hooks-libraries": [
-            {
-                "library": "/usr/lib/kea/hooks/libdhcp_lease_query.so",
-                "parameters": {"key": "value"}
-            }
-        ],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "hooks-libraries": [
+                {
+                    "library": "/usr/lib/kea/hooks/libdhcp_lease_query.so",
+                    "parameters": {"key": "value"},
+                }
+            ],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     assert "hooks-libraries" in result["Dhcp4"]
     hl = result["Dhcp4"]["hooks-libraries"][0]
@@ -1932,14 +2056,16 @@ def test_hooks_libraries_with_parameters():
 
 def test_hooks_libraries_without_parameters():
     """Hooks libraries without parameters."""
-    config = _cfg({
-        "hooks-libraries": [
-            {
-                "library": "/usr/lib/kea/hooks/libdhcp_ha.so",
-            }
-        ],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "hooks-libraries": [
+                {
+                    "library": "/usr/lib/kea/hooks/libdhcp_ha.so",
+                }
+            ],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     hl = result["Dhcp4"]["hooks-libraries"][0]
     assert hl["library"] == "/usr/lib/kea/hooks/libdhcp_ha.so"
@@ -1948,18 +2074,20 @@ def test_hooks_libraries_without_parameters():
 
 def test_multiple_hooks_libraries():
     """Multiple hooks libraries all appear."""
-    config = _cfg({
-        "hooks-libraries": [
-            {
-                "library": "/usr/lib/kea/hooks/libdhcp_ha.so",
-                "parameters": {"mode": "hot-standby"}
-            },
-            {
-                "library": "/usr/lib/kea/hooks/libdhcp_lease_query.so",
-            }
-        ],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "hooks-libraries": [
+                {
+                    "library": "/usr/lib/kea/hooks/libdhcp_ha.so",
+                    "parameters": {"mode": "hot-standby"},
+                },
+                {
+                    "library": "/usr/lib/kea/hooks/libdhcp_lease_query.so",
+                },
+            ],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     hooks = result["Dhcp4"]["hooks-libraries"]
     assert len(hooks) == 2
@@ -1970,19 +2098,29 @@ def test_multiple_hooks_libraries():
 def test_key_order_with_new_sections():
     """Key ordering follows Kea-natural order: timers → control-sockets →
     interfaces-config → lease-database → option-data → hooks-libraries → subnet4."""
-    config = _cfg({
-        "valid-lifetime": 3600,
-        "renew-timer": 900,
-        "rebind-timer": 1800,
-        "control-sockets": [
-            {"socket-type": "http", "socket-address": "127.0.0.1", "socket-port": 8004}
-        ],
-        "interfaces-config": {"interfaces": ["eth0"]},
-        "lease-database": {"type": "memfile"},
-        "dns-servers": ["8.8.8.8"],
-        "hooks-libraries": [{"library": "/usr/lib/kea/hooks/libdhcp_ha.so"}],
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "valid-lifetime": 3600,
+            "renew-timer": 900,
+            "rebind-timer": 1800,
+            "control-sockets": [
+                {
+                    "socket-type": "http",
+                    "socket-address": "127.0.0.1",
+                    "socket-port": 8004,
+                    "authentication": {
+                        "type": "basic",
+                        "clients": [{"password-file": "kea-api-credentials"}],
+                    },
+                }
+            ],
+            "interfaces-config": {"interfaces": ["eth0"]},
+            "lease-database": {"type": "memfile"},
+            "dns-servers": ["8.8.8.8"],
+            "hooks-libraries": [{"library": "/usr/lib/kea/hooks/libdhcp_ha.so"}],
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     keys = list(result["Dhcp4"].keys())
 
@@ -2005,12 +2143,178 @@ def test_key_order_with_new_sections():
     assert keys.index("hooks-libraries") < keys.index("subnet4")
 
 
+def test_dhcp4_wp23_fields_emit_in_specified_order():
+    config = _cfg(
+        {
+            "user-context": {"owner": "test"},
+            "valid-lifetime": 3600,
+            "renew-timer": 900,
+            "rebind-timer": 1800,
+            "next-server": "10.0.1.2",
+            "server-hostname": "server.example.net",
+            "boot-file-name": "bootx64.efi",
+            "authoritative": True,
+            "multi-threading": {"enable-multi-threading": False, "thread-pool-size": 0},
+            "compatibility": {"exclude-first-last-24": True},
+            "control-sockets": [{"socket-type": "unix", "socket-name": "/run/kea.sock"}],
+            "interfaces-config": {"interfaces": []},
+            "lease-database": {"type": "memfile"},
+            "option-def": [{"name": "site-id", "code": 224, "type": "string"}],
+            "option-data": [{"name": "site-id", "data": "lab"}],
+            "hooks-libraries": [{"library": "/usr/lib/kea/hooks.so"}],
+            "client-classes": [{"name": "Custom", "test": "option[60].text == 'custom'"}],
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "comment": "branch",
+                    "interface": "eth0",
+                    "allocator": "flq",
+                    "valid-lifetime": 7200,
+                    "renew-timer": 1200,
+                    "rebind-timer": 2400,
+                    "next-server": "10.0.1.3",
+                    "server-hostname": "subnet.example.net",
+                    "boot-file-name": "subnet.efi",
+                    "client-class": "KNOWN",
+                    "option-data": [{"name": "site-id", "data": "subnet"}],
+                    "pools": [
+                        {
+                            "range": "10.0.1.0 - 10.0.1.255",
+                            "pool-id": 0,
+                            "comment": "compatibility endpoints",
+                            "client-class": "ALL",
+                            "option-data": [{"name": "site-id", "data": "pool"}],
+                        }
+                    ],
+                    "reservations": [
+                        {"hw-address": "aa:bb:cc:dd:ee:ff", "ip-address": "10.0.1.10"}
+                    ],
+                }
+            ],
+            "loggers": [{"name": "kea-dhcp4", "severity": "INFO"}],
+        }
+    )
+    dhcp4 = build(config)["Dhcp4"]
+    assert list(dhcp4) == [
+        "user-context",
+        "valid-lifetime",
+        "renew-timer",
+        "rebind-timer",
+        "next-server",
+        "server-hostname",
+        "boot-file-name",
+        "authoritative",
+        "multi-threading",
+        "compatibility",
+        "control-sockets",
+        "interfaces-config",
+        "lease-database",
+        "option-def",
+        "option-data",
+        "hooks-libraries",
+        "client-classes",
+        "subnet4",
+        "loggers",
+    ]
+    subnet = dhcp4["subnet4"][0]
+    assert list(subnet) == [
+        "id",
+        "comment",
+        "subnet",
+        "interface",
+        "allocator",
+        "valid-lifetime",
+        "renew-timer",
+        "rebind-timer",
+        "next-server",
+        "server-hostname",
+        "boot-file-name",
+        "client-classes",
+        "option-data",
+        "pools",
+        "reservations",
+    ]
+    assert list(subnet["pools"][0]) == [
+        "pool",
+        "pool-id",
+        "comment",
+        "client-classes",
+        "option-data",
+    ]
+    assert subnet["pools"][0]["pool"] == "10.0.1.0 - 10.0.1.255"
+
+
+def test_class_overrides_inherit_or_replace_library_expressions(fp_lib):
+    config = _cfg(
+        {
+            "client-classes": [
+                {"name": "Windows_10_11"},
+                {"name": "iOS_14_26", "test": "option[60].text == 'override'"},
+                {"name": "Custom", "template-test": "option[60].text"},
+            ],
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "client-class": "Android_12_14",
+                    "pools": [{"range": "10.0.1.10 - 10.0.1.20", "client-class": "macOS"}],
+                }
+            ],
+        }
+    )
+    classes = build(config, fingerprint_library=fp_lib)["Dhcp4"]["client-classes"]
+    assert [entry["name"] for entry in classes] == [
+        "Android_12_14",
+        "macOS",
+        "Windows_10_11",
+        "iOS_14_26",
+        "Custom",
+    ]
+    windows = next(entry for entry in classes if entry["name"] == "Windows_10_11")
+    assert windows["test"] == fp_lib.lookup("Windows_10_11")["test"]
+    ios = next(entry for entry in classes if entry["name"] == "iOS_14_26")
+    assert ios == {"name": "iOS_14_26", "test": "option[60].text == 'override'"}
+    assert list(classes[-1]) == ["name", "template-test"]
+
+
+def test_custom_class_output_field_order_and_options():
+    config = _cfg(
+        {
+            "client-classes": [
+                {
+                    "name": "PXE_Custom",
+                    "comment": "boot class",
+                    "test": "option[60].text == 'PXE'",
+                    "next-server": "10.0.1.5",
+                    "server-hostname": "boot.example.net",
+                    "boot-file-name": "bootx64.efi",
+                    "option-data": [{"name": "routers", "data": "10.0.1.1"}],
+                    "user-context": {"site": "lab"},
+                }
+            ],
+            "subnets": [],
+        }
+    )
+    client_class = build(config)["Dhcp4"]["client-classes"][0]
+    assert list(client_class) == [
+        "name",
+        "comment",
+        "test",
+        "next-server",
+        "server-hostname",
+        "boot-file-name",
+        "option-data",
+        "user-context",
+    ]
+
+
 def test_no_new_sections_when_not_provided():
     """When new sections are not provided, they don't appear in output."""
-    config = _cfg({
-        "valid-lifetime": 3600,
-        "subnets": [_minimal_subnet()],
-    })
+    config = _cfg(
+        {
+            "valid-lifetime": 3600,
+            "subnets": [_minimal_subnet()],
+        }
+    )
     result = build(config)
     dhcp4 = result["Dhcp4"]
 

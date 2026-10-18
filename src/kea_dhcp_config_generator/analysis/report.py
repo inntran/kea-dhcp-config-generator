@@ -207,6 +207,16 @@ def _classification(config: GlobalConfig) -> list[str]:
     else:
         lines.append("rules in use: none")
 
+    user_classes = (
+        sorted(client_class.name for client_class in config.dhcp4.client_classes)
+        if config.dhcp4
+        else []
+    )
+    if user_classes:
+        lines.append(f"user-defined classes ({len(user_classes)}): {', '.join(user_classes)}")
+    else:
+        lines.append("user-defined classes: none")
+
     # --- Subnets with no catch-all pool ---
     no_catchall_subnets = _find_no_catchall_subnets(config)
     if no_catchall_subnets:

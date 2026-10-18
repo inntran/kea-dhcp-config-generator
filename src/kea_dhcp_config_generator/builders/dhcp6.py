@@ -27,6 +27,7 @@ DHCPv4 sequence; the all-or-none explicit-ID rule applies per stack.
 
 from difflib import get_close_matches
 
+from kea_dhcp_config_generator.builders.control_sockets import build_control_socket_entry
 from kea_dhcp_config_generator.builders.options import merge_option_data
 from kea_dhcp_config_generator.builders.pools import (
     calculate_pool_range,
@@ -81,13 +82,7 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
     # --- API configuration (control sockets) ---
     if dhcp6.control_sockets:
         dhcp6_dict["control-sockets"] = [
-            {
-                "socket-type": cs.socket_type,
-                **({"socket-name": cs.socket_name} if cs.socket_name else {}),
-                **({"socket-address": cs.socket_address} if cs.socket_address else {}),
-                **({"socket-port": cs.socket_port} if cs.socket_port is not None else {}),
-            }
-            for cs in dhcp6.control_sockets
+            build_control_socket_entry(cs) for cs in dhcp6.control_sockets
         ]
 
     # --- Network interface binding (interfaces config) ---

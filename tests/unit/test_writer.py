@@ -68,18 +68,20 @@ def test_determinism_same_inputs_byte_identical(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_header_key_present(tmp_path):
-    """AC #5: top-level _kea-config-generator key in output JSON."""
+def test_header_key_is_inside_protocol_user_context(tmp_path):
+    """Kea metadata is stored in the protocol's user-context."""
     path = writer.write(_SIMPLE_DICT, "dhcp4", tmp_path, timestamp=_FIXED_TS)
     doc = json.loads(path.read_text())
-    assert "_kea-config-generator" in doc
+    assert list(doc) == ["Dhcp4"]
+    assert list(doc["Dhcp4"])[0] == "user-context"
+    assert "kea-dhcp-config-generator" in doc["Dhcp4"]["user-context"]
 
 
 def test_header_warning_field_present(tmp_path):
-    """AC #5: header contains non-empty warning field."""
+    """Kea metadata contains a non-empty warning field."""
     path = writer.write(_SIMPLE_DICT, "dhcp4", tmp_path, timestamp=_FIXED_TS)
     doc = json.loads(path.read_text())
-    assert doc["_kea-config-generator"].get("warning")
+    assert doc["Dhcp4"]["user-context"]["kea-dhcp-config-generator"].get("warning")
 
 
 # ---------------------------------------------------------------------------
@@ -88,20 +90,37 @@ def test_header_warning_field_present(tmp_path):
 
 
 def test_config_dict_preserved_in_output(tmp_path):
-    """The original config dict is present under its top-level key."""
-    path = writer.write(_SIMPLE_DICT, "dhcp4", tmp_path, timestamp=_FIXED_TS)
+    """The protocol config is present and its caller-owned input is not mutated."""
+    original = {"Dhcp4": {"valid-lifetime": 3600}}
+    path = writer.write(original, "dhcp4", tmp_path, timestamp=_FIXED_TS)
     doc = json.loads(path.read_text())
-    assert "Dhcp4" in doc
     assert doc["Dhcp4"]["valid-lifetime"] == 3600
+    assert original == {"Dhcp4": {"valid-lifetime": 3600}}
 
 
-def test_key_order_header_before_config(tmp_path):
-    """json.dumps must not sort keys — header key appears before Dhcp4."""
+def test_key_order_header_inside_protocol_map(tmp_path):
+    """The user-context header is the first key in the protocol map."""
     path = writer.write(_SIMPLE_DICT, "dhcp4", tmp_path, timestamp=_FIXED_TS)
     doc = json.loads(path.read_text())
-    keys = list(doc.keys())
-    assert keys[0] == "_kea-config-generator"
-    assert keys[1] == "Dhcp4"
+    assert list(doc) == ["Dhcp4"]
+    assert list(doc["Dhcp4"])[0] == "user-context"
+
+
+def test_writer_preserves_existing_user_context_without_mutating_input(tmp_path):
+    original = {
+        "Dhcp6": {
+            "user-context": {"deployment": "home"},
+            "valid-lifetime": 3600,
+        }
+    }
+    path = writer.write(original, "dhcp6", tmp_path, timestamp=_FIXED_TS)
+    written = json.loads(path.read_text())
+
+    assert list(written) == ["Dhcp6"]
+    assert list(written["Dhcp6"])[0] == "user-context"
+    assert written["Dhcp6"]["user-context"]["deployment"] == "home"
+    assert "kea-dhcp-config-generator" in written["Dhcp6"]["user-context"]
+    assert original == {"Dhcp6": {"user-context": {"deployment": "home"}, "valid-lifetime": 3600}}
 
 
 def test_output_file_ends_with_newline(tmp_path):

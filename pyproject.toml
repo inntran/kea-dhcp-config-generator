@@ -38,3 +38,5 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not kea'"
+markers = ["kea: tests that require the local Kea runtime container"]

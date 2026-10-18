@@ -19,6 +19,8 @@ from ipaddress import IPv6Network
 import pytest
 from ruamel.yaml import YAML
 
+from kea_dhcp_config_generator import generate
+from kea_dhcp_config_generator.loader import load
 from kea_dhcp_config_generator.models.input import GlobalConfig, parse
 from kea_dhcp_config_generator.validation.errors import ConfigError
 
@@ -674,3 +676,126 @@ dhcp4:
 """)
     config = parse(raw)
     assert config.dhcp4.domain_name == "example.com"
+
+
+def test_dhcp4_wp23_models_parse_aliases_and_plain_values():
+    raw = _load("""
+dhcp4:
+  authoritative: true
+  multi-threading:
+    enable-multi-threading: false
+    thread-pool-size: 0
+    packet-queue-size: 16
+  compatibility:
+    exclude-first-last-24: true
+  option-def:
+    - name: site-id
+      code: 224
+      type: string
+      record-types: "uint8,uint16"
+  client-classes:
+    - name: PXE_Custom
+      template-test: option[60].text
+      user-context:
+        labels: [lab, pxe]
+      option-data:
+        - name: routers
+          data: 10.0.1.1
+  loggers:
+    - name: kea-dhcp4
+      output_options:
+        - output: /var/log/kea/dhcp4.log
+  subnets:
+    - subnet: 10.0.1.0/24
+      comment: branch
+      interface: eth0
+      allocator: flq
+      pools:
+        - range: auto
+          pool-id: 0
+          comment: dynamic leases
+""")
+    config = parse(raw).dhcp4
+    assert config is not None
+    assert config.authoritative is True
+    assert config.multi_threading.thread_pool_size == 0
+    assert config.compatibility.exclude_first_last_24 is True
+    assert config.option_def[0].code == 224
+    assert config.client_classes[0].template_test == "option[60].text"
+    assert type(config.client_classes[0].user_context) is dict
+    assert type(config.loggers[0]) is dict
+    assert config.subnets[0].allocator == "flq"
+    assert config.subnets[0].pools[0].pool_id == 0
+
+
+@pytest.mark.parametrize(
+    "yaml_text",
+    [
+        "dhcp4:\n  authoritative: 1\n",
+        "dhcp4:\n  compatibility:\n    exclude-first-last-24: 'yes'\n",
+        "dhcp4:\n  multi-threading:\n    enable-multi-threading: true\n    thread-pool-size: -1\n",
+        "dhcp4:\n  option-def:\n    - {name: invalid, code: 255, type: string}\n",
+        """dhcp4:
+  client-classes:
+    - {name: "bad'quote", test: "true"}
+""",
+        """dhcp4:
+  client-classes:
+    - {name: duplicate, test: "true", template-test: "false"}
+""",
+        "dhcp4:\n  subnets:\n    - subnet: 10.0.1.0/24\n      allocator: invalid\n",
+        """dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      pools:
+        - {range: auto, pool-id: -1}
+""",
+        "dhcp4:\n  compatibility:\n    unsupported: true\n",
+    ],
+)
+def test_dhcp4_wp23_invalid_model_values_are_rejected(yaml_text):
+    with pytest.raises(ExceptionGroup):
+        parse(_load(yaml_text))
+
+
+def test_round_trip_yaml_scalar_subclasses_are_plain_and_generate(tmp_path):
+    config_path = tmp_path / "kea.yaml"
+    config_path.write_text(
+        """
+dhcp4:
+  loggers:
+    - name: kea-dhcp4
+      debuglevel: 0
+  client-classes:
+    - name: Example
+      user-context:
+        tag: 7
+        ratio: 1.5
+  subnets:
+    - subnet: 10.0.1.0/24
+      pools:
+        - range: auto
+          option-data:
+            - name: custom-241
+              code: 241
+              csv-format: true
+              data: "example"
+""",
+        encoding="utf-8",
+    )
+
+    config = parse(load(config_path))
+    assert config.dhcp4 is not None
+    logger = config.dhcp4.loggers[0]
+    client_class = config.dhcp4.client_classes[0]
+    option = config.dhcp4.subnets[0].pools[0].option_data[0]
+    assert type(logger["debuglevel"]) is int
+    assert type(client_class.user_context["tag"]) is int
+    assert type(client_class.user_context["ratio"]) is float
+    assert type(option["code"]) is int
+    assert type(option["csv-format"]) is bool
+    assert type(option["data"]) is str
+
+    output_dir = tmp_path / "generated"
+    output_dir.mkdir()
+    generate(config_path, output_dir=output_dir)

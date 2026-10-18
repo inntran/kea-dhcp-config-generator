@@ -5,11 +5,12 @@ Public API:
         Returns {"Dhcp4": {...}} suitable for json.dumps(..., indent=2, ensure_ascii=False).
 
 Key ordering follows Kea documentation examples (not alphabetical):
-    Dhcp4 level:  valid-lifetime → renew-timer → rebind-timer → option-data
-                  → client-classes → subnet4
-    Subnet level: id → subnet → valid-lifetime → renew-timer → rebind-timer → client-classes
-                  → option-data → pools → reservations
-    Pool level:   pool → client-classes (only when set)
+    Dhcp4 level:  user-context → timers → boot fields → authoritative → multi-threading
+                  → compatibility → control sockets → interfaces → lease database
+                  → option-def → option-data → hooks → client-classes → subnet4 → loggers
+    Subnet level: id → comment → subnet → interface → allocator → timers → boot fields
+                  → client-classes → option-data → pools → reservations
+    Pool level:   pool → pool-id → comment → client-classes → option-data
     Reservation:  hw-address → ip-address → [hostname] → [option-data]
 
 Option fields on models (dns_servers, domain_name, ntp_servers, routers) are converted to
@@ -20,8 +21,9 @@ using merge-by-name semantics (most-specific wins).
 import ipaddress
 from difflib import get_close_matches
 
+from kea_dhcp_config_generator.builders.control_sockets import build_control_socket_entry
 from kea_dhcp_config_generator.builders.options import merge_option_data
-from kea_dhcp_config_generator.builders.pools import allocate_next_block, parse_pool_range
+from kea_dhcp_config_generator.builders.pools import resolve_pool_range_v4
 from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
 from kea_dhcp_config_generator.models.input import (
     Dhcp4Config,
@@ -41,8 +43,8 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
     Args:
         config: Fully validated GlobalConfig (from models.input.parse()).
         fingerprint_library: Optional DHCPFingerprint instance. When provided,
-            pool client-class names found in the library are resolved to
-            top-level Kea client-classes entries (test or template-test).
+            referenced library rules are resolved to top-level Kea client-classes
+            entries alongside user-declared classes.
             Never instantiated internally — always passed as a dependency.
 
     Returns:
@@ -58,6 +60,9 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
     dhcp4 = config.dhcp4
     dhcp4_dict: dict = {}
 
+    if dhcp4.user_context is not None:
+        dhcp4_dict["user-context"] = dhcp4.user_context
+
     # --- Timers (Kea-natural order) ---
     if dhcp4.valid_lifetime is not None:
         dhcp4_dict["valid-lifetime"] = dhcp4.valid_lifetime
@@ -65,17 +70,40 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
         dhcp4_dict["renew-timer"] = dhcp4.renew_timer
     if dhcp4.rebind_timer is not None:
         dhcp4_dict["rebind-timer"] = dhcp4.rebind_timer
+    if dhcp4.next_server is not None:
+        dhcp4_dict["next-server"] = dhcp4.next_server
+    if dhcp4.server_hostname is not None:
+        dhcp4_dict["server-hostname"] = dhcp4.server_hostname
+    if dhcp4.boot_file_name is not None:
+        dhcp4_dict["boot-file-name"] = dhcp4.boot_file_name
+
+    if dhcp4.authoritative is not None:
+        dhcp4_dict["authoritative"] = dhcp4.authoritative
+    if dhcp4.multi_threading is not None:
+        dhcp4_dict["multi-threading"] = {
+            key: value
+            for key, value in (
+                ("enable-multi-threading", dhcp4.multi_threading.enable_multi_threading),
+                ("thread-pool-size", dhcp4.multi_threading.thread_pool_size),
+                ("packet-queue-size", dhcp4.multi_threading.packet_queue_size),
+            )
+            if value is not None
+        }
+    if dhcp4.compatibility is not None:
+        compatibility = {
+            "lenient-option-parsing": dhcp4.compatibility.lenient_option_parsing,
+            "ignore-rai-link-selection": dhcp4.compatibility.ignore_rai_link_selection,
+            "ignore-dhcp-server-identifier": dhcp4.compatibility.ignore_dhcp_server_identifier,
+            "exclude-first-last-24": dhcp4.compatibility.exclude_first_last_24,
+        }
+        dhcp4_dict["compatibility"] = {
+            key: value for key, value in compatibility.items() if value is not None
+        }
 
     # --- Control sockets (optional) ---
     if dhcp4.control_sockets:
         dhcp4_dict["control-sockets"] = [
-            {
-                "socket-type": cs.socket_type,
-                **({"socket-name": cs.socket_name} if cs.socket_name else {}),
-                **({"socket-address": cs.socket_address} if cs.socket_address else {}),
-                **({"socket-port": cs.socket_port} if cs.socket_port is not None else {}),
-            }
-            for cs in dhcp4.control_sockets
+            build_control_socket_entry(cs) for cs in dhcp4.control_sockets
         ]
 
     # --- Interfaces config (optional) ---
@@ -106,6 +134,24 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
             db_dict["password"] = dhcp4.lease_database.password
         dhcp4_dict["lease-database"] = db_dict
 
+    if dhcp4.option_def:
+        dhcp4_dict["option-def"] = [
+            {
+                key: value
+                for key, value in (
+                    ("name", option.name),
+                    ("code", option.code),
+                    ("type", option.type),
+                    ("space", option.space),
+                    ("array", option.array),
+                    ("record-types", option.record_types),
+                    ("encapsulate", option.encapsulate),
+                )
+                if value is not None
+            }
+            for option in dhcp4.option_def
+        ]
+
     # --- Global option-data (scalar fields merged with explicit option-data) ---
     global_option_data = _scope_option_data(dhcp4)
     if global_option_data:
@@ -122,22 +168,26 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
             for hl in dhcp4.hooks_libraries
         ]
 
+    client_classes = _collect_client_classes(dhcp4, fingerprint_library)
+    catchall_classes: list[dict] = []
     if dhcp4.subnets:
-        client_classes = _collect_client_classes(dhcp4, fingerprint_library)
         # Names that will exist as top-level client-class definitions in the
         # output. A generated CatchAll may safely reference these (plus Kea
         # built-ins) via member(); an undefined reference is rejected in
         # _make_catchall_test.
         defined_classes = {c["name"] for c in client_classes}
         subnet4, catchall_classes = _build_subnet4(dhcp4, config.option_profiles, defined_classes)
-        # Generated CatchAll classes use `not member(<device class>)`, so they must
-        # be evaluated AFTER the device classes — append them last. They are emitted
-        # even when no device class resolved to a library rule (e.g. all-custom
-        # guards), so client-classes may exist solely because of CatchAll entries.
-        all_classes = client_classes + catchall_classes
-        if all_classes:
-            dhcp4_dict["client-classes"] = all_classes
+    else:
+        subnet4 = []
+
+    # Generated CatchAll classes use member() and must follow their referents.
+    all_classes = client_classes + catchall_classes
+    if all_classes:
+        dhcp4_dict["client-classes"] = all_classes
+    if subnet4:
         dhcp4_dict["subnet4"] = subnet4
+    if dhcp4.loggers is not None:
+        dhcp4_dict["loggers"] = dhcp4.loggers
 
     return {"Dhcp4": dhcp4_dict}
 
@@ -153,50 +203,74 @@ def _collect_client_classes(
 ) -> list[dict]:
     """Build the top-level client-classes array for Kea Dhcp4 output.
 
-    Scans all pools in YAML order (subnets top-to-bottom, pools top-to-bottom).
-    For each pool.client_class:
-      - Deduplicates by name (first occurrence wins; subsequent occurrences skipped)
-      - Looks up the name in fingerprint_library
-      - If found: emits {"name": ..., "test": ...} or {"name": ..., "template-test": ...}
-      - If not found or no library: skips top-level entry
-        (bare name still appears in pool's client-classes list — unchanged)
-
-    Returns empty list if fingerprint_library is None or no pools have client_class.
+    Referenced library-only rules come first in reference order. User-defined
+    classes then follow in YAML order; a declaration without an expression
+    inherits its matching library expression.
     """
-    if not fingerprint_library:
-        return []
-
-    seen: set[str] = set()
     entries: list[dict] = []
-
-    for subnet in dhcp4.subnets:
-        name = subnet.client_class
-        if name and name not in seen:
-            seen.add(name)
+    user_classes = dhcp4.client_classes
+    user_names = {client_class.name for client_class in user_classes}
+    if fingerprint_library is not None:
+        for name in _referenced_class_names_in_order(dhcp4):
+            if name in user_names:
+                continue
             rule = fingerprint_library.lookup(name)
             if rule is not None:
-                entry: dict = {"name": name}
-                if "test" in rule:
-                    entry["test"] = rule["test"]
-                else:
-                    entry["template-test"] = rule["template-test"]
-                entries.append(entry)
-        for pool in subnet.pools or []:
-            name = pool.client_class
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            rule = fingerprint_library.lookup(name)
-            if rule is None:
-                continue  # custom class: pool still has it; no top-level entry
-            entry: dict = {"name": name}
-            if "test" in rule:
-                entry["test"] = rule["test"]
-            else:
-                entry["template-test"] = rule["template-test"]
-            entries.append(entry)
+                entry = _library_class_entry(name, rule)
+                if entry is not None:
+                    entries.append(entry)
 
+    for client_class in user_classes:
+        rule = (
+            fingerprint_library.lookup(client_class.name)
+            if fingerprint_library is not None
+            else None
+        )
+        entry: dict = {"name": client_class.name}
+        if client_class.comment is not None:
+            entry["comment"] = client_class.comment
+        if client_class.test is not None:
+            entry["test"] = client_class.test
+        elif client_class.template_test is not None:
+            entry["template-test"] = client_class.template_test
+        elif rule is not None:
+            if rule.get("test") is not None:
+                entry["test"] = rule["test"]
+            elif rule.get("template-test") is not None:
+                entry["template-test"] = rule["template-test"]
+        if client_class.next_server is not None:
+            entry["next-server"] = client_class.next_server
+        if client_class.server_hostname is not None:
+            entry["server-hostname"] = client_class.server_hostname
+        if client_class.boot_file_name is not None:
+            entry["boot-file-name"] = client_class.boot_file_name
+        option_data = merge_option_data([], client_class.option_data)
+        if option_data:
+            entry["option-data"] = option_data
+        if client_class.user_context is not None:
+            entry["user-context"] = client_class.user_context
+        entries.append(entry)
     return entries
+
+
+def _library_class_entry(name: str, rule: dict) -> dict | None:
+    if rule.get("test") is not None:
+        return {"name": name, "test": rule["test"]}
+    if rule.get("template-test") is not None:
+        return {"name": name, "template-test": rule["template-test"]}
+    return None
+
+
+def _referenced_class_names_in_order(dhcp4: Dhcp4Config) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for subnet in dhcp4.subnets:
+        referenced = [subnet.client_class, *(pool.client_class for pool in subnet.pools)]
+        for name in referenced:
+            if name and name not in seen:
+                names.append(name)
+                seen.add(name)
+    return names
 
 
 def _scalar_to_option_data(model: Dhcp4Config | SubnetV4Model) -> list[dict]:
@@ -250,78 +324,24 @@ def _resolve_option_profile(
     raise KeaConfigError(message)
 
 
-def _resolve_pool_range(
-    pool: PoolV4Model, subnet_cidr: str, cursor: ipaddress.IPv4Address | None
-) -> tuple[str, ipaddress.IPv4Address | None]:
-    """Return (pool range as 'start - end', next cursor for the following pool).
-
-    Three pool forms:
-      - explicit "x.x.x.x - y.y.y.y": parsed as-is; does not touch the cursor.
-      - "auto": normally spans the subnet's full usable range (skip-start/
-        skip-end applied), unchanged from prior behavior *unless* an earlier
-        block-size/block-count pool in the same subnet already advanced the
-        cursor — in that case "auto" starts from the cursor instead, so it
-        naturally becomes "everything block pools didn't claim" (a trailing
-        catch-all) rather than re-claiming the whole subnet and overlapping
-        them. Still advances the cursor itself, in case a block pool follows.
-      - block-size + block-count: claims the next block-aligned span of
-        addresses starting at or after `cursor` (or the subnet's first usable
-        address if this is the first block pool in the subnet), and returns
-        the address just past the claimed span as the new cursor so a later
-        pool in the same subnet continues from there.
-    """
-    network = ipaddress.ip_network(subnet_cidr, strict=False)
-    has_reserved_endpoints = network.prefixlen <= 30
-    last_usable = (
-        network.broadcast_address - 1 if has_reserved_endpoints else network.broadcast_address
-    )
-    first_usable = (
-        network.network_address + 1 if has_reserved_endpoints else network.network_address
-    )
-
-    if pool.range is not None:
-        if pool.range == "auto":
-            start_addr = cursor if cursor is not None else first_usable
-            start_addr = start_addr + pool.skip_start
-            end_addr = last_usable - pool.skip_end
-            if start_addr > end_addr:
-                raise ValueError(
-                    f"auto pool range for {subnet_cidr!r} starting at {start_addr} "
-                    f"(after prior block pools and skip-start={pool.skip_start}) with "
-                    f"skip-end={pool.skip_end} produces an empty or inverted range "
-                    f"({start_addr} > {end_addr}). Reduce skip values or block-count."
-                )
-            start, end = str(start_addr), str(end_addr)
-            next_cursor = ipaddress.IPv4Address(int(end_addr) + 1)
-        else:
-            start, end = parse_pool_range(pool.range)
-            next_cursor = cursor
-        return f"{start} - {end}", next_cursor
-
-    if cursor is None:
-        cursor = first_usable
-
-    assert pool.block_size is not None and pool.block_count is not None
-    start, end, next_cursor = allocate_next_block(
-        cursor, pool.block_size, pool.block_count, last_usable
-    )
-    return f"{start} - {end}", next_cursor
-
-
 def _build_pool_entry(
     pool: PoolV4Model, subnet_cidr: str, cursor: ipaddress.IPv4Address | None
 ) -> tuple[dict, ipaddress.IPv4Address | None]:
     """Build a single Kea pool entry dict.
 
-    Pool key order: pool → client-classes → option-data (Kea-natural, matches
+    Pool key order: pool → pool-id → comment → client-classes → option-data (Kea-natural, matches
     the bundled schema's poolEntry property order).
     client-class on a pool maps to "client-classes": [value] (list form, Kea 3.x).
     The deprecated singular "client-class" field is never emitted on pools.
 
     Returns (entry, next_cursor) — see _resolve_pool_range for cursor semantics.
     """
-    pool_range, next_cursor = _resolve_pool_range(pool, subnet_cidr, cursor)
+    pool_range, next_cursor = resolve_pool_range_v4(pool, subnet_cidr, cursor)
     entry: dict = {"pool": pool_range}
+    if pool.pool_id is not None:
+        entry["pool-id"] = pool.pool_id
+    if pool.comment is not None:
+        entry["comment"] = pool.comment
     if pool.client_class:
         entry["client-classes"] = [pool.client_class]
     option_data = merge_option_data([], pool.option_data)
@@ -342,6 +362,12 @@ def _build_reservation_entry(reservation: HostReservationV4Model) -> dict:
     }
     if reservation.hostname is not None:
         entry["hostname"] = reservation.hostname
+    if reservation.next_server is not None:
+        entry["next-server"] = reservation.next_server
+    if reservation.server_hostname is not None:
+        entry["server-hostname"] = reservation.server_hostname
+    if reservation.boot_file_name is not None:
+        entry["boot-file-name"] = reservation.boot_file_name
     option_data = merge_option_data([], reservation.option_data)
     if option_data:
         entry["option-data"] = option_data
@@ -373,7 +399,7 @@ def _make_catchall_test(used_classes: list[str], defined_classes: set[str]) -> s
     subnet's guarded classes.
 
     `defined_classes` is the set of class names that will exist as top-level
-    `client-classes` definitions in the output (the library-resolved guard names).
+    `client-classes` definitions in the output (library-resolved and user-declared names).
     A `member('X')` reference is only valid in Kea when X is a defined class or a
     Kea built-in (KNOWN/UNKNOWN/DROP/ALL/... — see `_is_builtin_class`); referencing
     an undefined class makes `kea-dhcp4 -t` reject the config. A guard that is
@@ -396,8 +422,8 @@ def _make_catchall_test(used_classes: list[str], defined_classes: set[str]) -> s
             raise KeaConfigError(
                 f"client-class {name!r} guards a pool but is not defined: a generated "
                 "catch-all references it with member(), which Kea rejects for an "
-                "undefined class. Add a fingerprint-library rule for it (or use a "
-                "Kea built-in class)."
+                "undefined class. Declare it under dhcp4.client-classes, add a "
+                "fingerprint-library rule, or use a Kea built-in class."
             )
     return " and ".join(f"not member('{name}')" for name in used_classes)
 
@@ -458,8 +484,8 @@ def _build_subnet4(
     understanding-client-classification.md:188-235). The generated class dicts are
     returned for the caller to append AFTER the device classes (member() requires
     its referents to be evaluated first). `defined_classes` is the set of names
-    that will exist as top-level client-class definitions (library-resolved guard
-    names); a CatchAll guard outside this set and not a Kea built-in is rejected,
+    that will exist as top-level client-class definitions (library-resolved or
+    user-declared names); a CatchAll guard outside this set and not a Kea built-in is rejected,
     since member() on an undefined class makes kea-dhcp4 -t fail.
 
     Subnet key order (Kea-natural):
@@ -489,6 +515,7 @@ def _build_subnet4(
     # uses a reserved `CatchAll_<id>` name (which the builder owns) rather than
     # silently rebinding the user's selector to the generated class.
     referenced_class_names = _referenced_class_names(dhcp4)
+    referenced_class_names.update(client_class.name for client_class in dhcp4.client_classes)
 
     for subnet in dhcp4.subnets:
         profile: OptionProfileModel | None = None
@@ -516,10 +543,14 @@ def _build_subnet4(
                 }
             )
 
-        subnet_dict: dict = {
-            "id": assigned_id,
-            "subnet": subnet.subnet,
-        }
+        subnet_dict: dict = {"id": assigned_id}
+        if subnet.comment is not None:
+            subnet_dict["comment"] = subnet.comment
+        subnet_dict["subnet"] = subnet.subnet
+        if subnet.interface is not None:
+            subnet_dict["interface"] = subnet.interface
+        if subnet.allocator is not None:
+            subnet_dict["allocator"] = subnet.allocator
 
         # Per-subnet timers (omit if not set)
         valid_lifetime = subnet.valid_lifetime
@@ -538,6 +569,12 @@ def _build_subnet4(
             subnet_dict["renew-timer"] = renew_timer
         if rebind_timer is not None:
             subnet_dict["rebind-timer"] = rebind_timer
+        if subnet.next_server is not None:
+            subnet_dict["next-server"] = subnet.next_server
+        if subnet.server_hostname is not None:
+            subnet_dict["server-hostname"] = subnet.server_hostname
+        if subnet.boot_file_name is not None:
+            subnet_dict["boot-file-name"] = subnet.boot_file_name
 
         # Subnet-level client-class selector. Kea 3.0 renamed the singular
         # "client-class" string to the list-form "client-classes"; the singular
@@ -567,7 +604,8 @@ def _build_subnet4(
                 entry, cursor = _build_pool_entry(pool, subnet.subnet, cursor)
                 if catchall_name is not None and not pool.client_class:
                     # Insert before option-data (if present) to preserve
-                    # Kea-natural key order: pool → client-classes → option-data.
+                    # Kea-natural order: pool → pool-id → comment → client-classes
+                    # → option-data.
                     option_data = entry.pop("option-data", None)
                     entry["client-classes"] = [catchall_name]
                     if option_data is not None:

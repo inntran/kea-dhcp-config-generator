@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kea-dhcp-config-generator/_schema/kea-dhcp6.json",
-  "title": "Kea DHCPv6 configuration (partial, 3.2.0)",
-  "description": "Partial JSON Schema covering the subset of Kea DHCPv6 keys emitted by builders/dhcp6.py. Tight types on known keys; additionalProperties:true elsewhere for forward-compatibility. Pinned to Kea 3.2.0.",
+  "title": "Kea DHCPv6 configuration (partial, 3.2.1)",
+  "description": "Partial JSON Schema covering the subset of Kea DHCPv6 keys emitted by builders/dhcp6.py. Tight types on known keys; additionalProperties:true elsewhere for forward-compatibility. Pinned to Kea 3.2.1.",
   "type": "object",
   "required": ["Dhcp6"],
-  "additionalProperties": true,
+  "additionalProperties": false,
   "properties": {
     "Dhcp6": {
       "type": "object",
@@ -15,6 +15,7 @@
         "preferred-lifetime": { "type": "integer", "minimum": 0 },
         "renew-timer": { "type": "integer", "minimum": 0 },
         "rebind-timer": { "type": "integer", "minimum": 0 },
+        "user-context": { "$ref": "#/$defs/userContextEntry" },
         "option-data": {
           "type": "array",
           "items": { "$ref": "#/$defs/optionDataEntry" }
@@ -175,6 +176,47 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
+        },
+        "authentication": { "$ref": "#/$defs/controlSocketAuthentication" },
+        "trust-anchor": { "type": "string" },
+        "cert-file": { "type": "string" },
+        "key-file": { "type": "string" },
+        "cert-required": { "type": "boolean" }
+      }
+    },
+    "controlSocketAuthentication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["basic"] },
+        "realm": { "type": "string" },
+        "directory": { "type": "string" },
+        "clients": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/controlSocketClient" }
+        }
+      }
+    },
+    "controlSocketClient": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["password-file"],
+      "properties": {
+        "user-file": { "type": "string" },
+        "password-file": { "type": "string" }
+      }
+    },
+    "userContextEntry": {
+      "type": "object",
+      "properties": {
+        "kea-dhcp-config-generator": {
+          "type": "object",
+          "required": ["version", "warning"],
+          "properties": {
+            "version": { "type": "string" },
+            "warning": { "type": "string" }
+          }
         }
       }
     },

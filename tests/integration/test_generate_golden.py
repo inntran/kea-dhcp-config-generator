@@ -1,7 +1,7 @@
 """Integration tests for the public generate() API.
 
-Comparison scope: the generated file headers are stripped and the Dhcp4/Dhcp6
-payloads are aggregated into a single protocol-keyed JSON object that is
+Comparison scope: the Dhcp4/Dhcp6 payloads, including their Kea user-context
+metadata, are aggregated into a single protocol-keyed JSON object that is
 compared byte-for-byte against the committed golden text.
 """
 
@@ -24,12 +24,13 @@ VALID_FIXTURES = [
     "auto_pools",
     "host_reservations",
     "option_inheritance",
+    "template_classes",
 ]
 
 
 def _payload_object(path: Path) -> dict:
     document = json.loads(path.read_text(encoding="utf-8"))
-    return {key: value for key, value in document.items() if key != "_kea-config-generator"}
+    return document
 
 
 @pytest.mark.parametrize("stem", VALID_FIXTURES)

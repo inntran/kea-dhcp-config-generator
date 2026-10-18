@@ -290,6 +290,17 @@ dhcp4:
     assert "rules in use: none" in report
 
 
+def test_classification_lists_user_classes_without_library_lookup():
+    config = _parse_config("""
+dhcp4:
+  client-classes:
+    - name: Custom_Z
+    - name: Custom_A
+""")
+    report = generate_report(config)
+    assert "user-defined classes (2): Custom_A, Custom_Z" in report
+
+
 # ---------------------------------------------------------------------------
 # AC7: Classification — catch-all flag
 # ---------------------------------------------------------------------------

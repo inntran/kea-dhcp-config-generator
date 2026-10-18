@@ -10,6 +10,8 @@ Uses Python stdlib ipaddress only — no netaddr dependency.
 
 import ipaddress
 
+from kea_dhcp_config_generator.models.input import PoolV4Model
+
 
 def calculate_pool_range(
     subnet_cidr: str,
@@ -142,3 +144,47 @@ def allocate_next_block(
 
     next_cursor = ipaddress.IPv4Address(int(end) + 1)
     return str(start), str(end), next_cursor
+
+
+def resolve_pool_range_v4(
+    pool: PoolV4Model,
+    subnet_cidr: str,
+    cursor: ipaddress.IPv4Address | None,
+) -> tuple[str, ipaddress.IPv4Address | None]:
+    """Resolve a DHCPv4 pool and return its range plus the next allocation cursor."""
+    network = ipaddress.ip_network(subnet_cidr, strict=False)
+    has_reserved_endpoints = network.prefixlen <= 30
+    last_usable = (
+        network.broadcast_address - 1 if has_reserved_endpoints else network.broadcast_address
+    )
+    first_usable = (
+        network.network_address + 1 if has_reserved_endpoints else network.network_address
+    )
+
+    if pool.range is not None:
+        if pool.range == "auto":
+            start_addr = cursor if cursor is not None else first_usable
+            start_addr = start_addr + pool.skip_start
+            end_addr = last_usable - pool.skip_end
+            if start_addr > end_addr:
+                raise ValueError(
+                    f"auto pool range for {subnet_cidr!r} starting at {start_addr} "
+                    f"(after prior block pools and skip-start={pool.skip_start}) with "
+                    f"skip-end={pool.skip_end} produces an empty or inverted range "
+                    f"({start_addr} > {end_addr}). Reduce skip values or block-count."
+                )
+            start, end = str(start_addr), str(end_addr)
+            next_cursor = ipaddress.IPv4Address(int(end_addr) + 1)
+        else:
+            start, end = parse_pool_range(pool.range)
+            next_cursor = cursor
+        return f"{start} - {end}", next_cursor
+
+    if cursor is None:
+        cursor = first_usable
+
+    assert pool.block_size is not None and pool.block_count is not None
+    start, end, next_cursor = allocate_next_block(
+        cursor, pool.block_size, pool.block_count, last_usable
+    )
+    return f"{start} - {end}", next_cursor

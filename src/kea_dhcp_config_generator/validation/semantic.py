@@ -60,16 +60,83 @@ def validate_semantic(
     if config.dhcp4 is not None:
         subnets = config.dhcp4.subnets
         errors.extend(_check_subnet_overlaps(subnets, raw))
-        errors.extend(_check_pool_bounds(subnets, raw))
+        exclude_24_endpoints = bool(
+            config.dhcp4.compatibility and config.dhcp4.compatibility.exclude_first_last_24
+        )
+        errors.extend(_check_pool_bounds(subnets, raw, exclude_24_endpoints))
+        errors.extend(_check_pool_overlaps_v4(subnets, raw))
         errors.extend(_check_duplicate_reservation_ips(subnets, raw))
         errors.extend(_check_option_profile_refs(subnets, "dhcp4", profile_names, raw))
+        errors.extend(_check_next_server_option_data(raw))
     if config.dhcp6 is not None:
         subnets6 = config.dhcp6.subnets
         errors.extend(_check_subnet_overlaps_v6(subnets6, raw))
         errors.extend(_check_pool_bounds_v6(subnets6, raw))
+        errors.extend(_check_pool_overlaps_v6(subnets6, raw))
         errors.extend(_check_duplicate_reservation_duids_v6(subnets6, raw))
         errors.extend(_check_duplicate_reservation_ips_v6(subnets6, raw))
         errors.extend(_check_option_profile_refs(subnets6, "dhcp6", profile_names, raw))
+    return errors
+
+
+def _check_next_server_option_data(raw: CommentedMap) -> list[SubnetConfigError]:
+    """Reject the IPv4 header field when it is incorrectly configured as an option."""
+    dhcp4 = raw.get("dhcp4", {})
+    if not isinstance(dhcp4, dict):
+        return []
+
+    scopes: list[tuple[tuple, object]] = [(("dhcp4", "option-data"), dhcp4.get("option-data", []))]
+    raw_subnets = dhcp4.get("subnets", [])
+    if isinstance(raw_subnets, list):
+        for i, subnet in enumerate(raw_subnets):
+            if not isinstance(subnet, dict):
+                continue
+            subnet_loc = ("dhcp4", "subnets", i)
+            scopes.append(((*subnet_loc, "option-data"), subnet.get("option-data", [])))
+            for field in ("pools", "reservations"):
+                raw_entries = subnet.get(field, [])
+                if not isinstance(raw_entries, list):
+                    continue
+                for j, item in enumerate(raw_entries):
+                    if isinstance(item, dict):
+                        scopes.append(
+                            ((*subnet_loc, field, j, "option-data"), item.get("option-data", []))
+                        )
+    raw_classes = dhcp4.get("client-classes", [])
+    if isinstance(raw_classes, list):
+        for i, client_class in enumerate(raw_classes):
+            if isinstance(client_class, dict):
+                scopes.append(
+                    (
+                        ("dhcp4", "client-classes", i, "option-data"),
+                        client_class.get("option-data", []),
+                    )
+                )
+
+    errors: list[SubnetConfigError] = []
+    suggestion = (
+        "next-server is a DHCPv4 header field, not an option: use the `next-server` key on dhcp4, "
+        "the subnet, the host reservation or a client class (pools cannot set it)"
+    )
+    for option_loc, raw_options in scopes:
+        if not isinstance(raw_options, list):
+            continue
+        for i, option in enumerate(raw_options):
+            if not isinstance(option, dict) or option.get("name") != "next-server":
+                continue
+            name_loc = (*option_loc, i, "name")
+            errors.append(
+                SubnetConfigError(
+                    message=(
+                        "option-data entry 'next-server' is invalid: it is a DHCPv4 header field"
+                    ),
+                    yaml_path=".".join(
+                        f"[{part}]" if isinstance(part, int) else str(part) for part in name_loc
+                    ).replace(".[", "["),
+                    line=_extract_line(raw, name_loc),
+                    suggestion=suggestion,
+                )
+            )
     return errors
 
 
@@ -146,6 +213,7 @@ def _check_subnet_overlaps(
 def _check_pool_bounds(
     subnets: list[SubnetV4Model],
     raw: CommentedMap,
+    exclude_first_last_24: bool = False,
 ) -> list[SubnetConfigError]:
     errors: list[SubnetConfigError] = []
     for i, subnet in enumerate(subnets):
@@ -157,17 +225,36 @@ def _check_pool_bounds(
         if has_reserved_endpoints:
             first_usable = network.network_address + 1
             last_usable = network.broadcast_address - 1
+            if exclude_first_last_24 and network.prefixlen == 24:
+                first_usable = network.network_address
+                last_usable = network.broadcast_address
         else:
             # RFC 3021 (/31) and /32: endpoint addresses are usable.
             first_usable = network.network_address
             last_usable = network.broadcast_address
         broadcast = network.broadcast_address
+        cursor: ipaddress.IPv4Address | None = None
 
         for k, pool in enumerate(subnet.pools):
             if pool.range is None or pool.range == "auto":
-                # "auto" and block-size/block-count pools are computed from
-                # the subnet itself (allocate_next_block enforces bounds for
-                # the latter), so they cannot be out of bounds by construction.
+                try:
+                    _, cursor = pool_utils.resolve_pool_range_v4(pool, subnet.subnet, cursor)
+                except ValueError as exc:
+                    pool_loc = ("dhcp4", "subnets", i, "pools", k)
+                    range_yaml_path = (
+                        f"dhcp4.subnets[{i}].pools[{k}].range"
+                        if pool.range is not None
+                        else f"dhcp4.subnets[{i}].pools[{k}]"
+                    )
+                    line_loc = (*pool_loc, "range") if pool.range is not None else pool_loc
+                    errors.append(
+                        SubnetConfigError(
+                            message=f"invalid pool range: {exc}",
+                            yaml_path=range_yaml_path,
+                            line=_extract_line(raw, line_loc),
+                            suggestion=None,
+                        )
+                    )
                 continue
             range_path = ("dhcp4", "subnets", i, "pools", k, "range")
             range_yaml_path = f"dhcp4.subnets[{i}].pools[{k}].range"
@@ -198,7 +285,11 @@ def _check_pool_bounds(
                 )
                 continue
 
-            if has_reserved_endpoints and end == broadcast:
+            if (
+                has_reserved_endpoints
+                and end == broadcast
+                and not (exclude_first_last_24 and network.prefixlen == 24)
+            ):
                 errors.append(
                     SubnetConfigError(
                         message=(f"pool end {end} is the broadcast address of {subnet.subnet}"),
@@ -220,6 +311,45 @@ def _check_pool_bounds(
                         ),
                     )
                 )
+    return errors
+
+
+def _check_pool_overlaps_v4(
+    subnets: list[SubnetV4Model],
+    raw: CommentedMap,
+) -> list[SubnetConfigError]:
+    """Reject intersecting DHCPv4 pool ranges after builder-equivalent resolution."""
+    errors: list[SubnetConfigError] = []
+    for i, subnet in enumerate(subnets):
+        resolved: list[tuple[int, str, ipaddress.IPv4Address, ipaddress.IPv4Address]] = []
+        cursor: ipaddress.IPv4Address | None = None
+        try:
+            for k, pool in enumerate(subnet.pools):
+                pool_range, cursor = pool_utils.resolve_pool_range_v4(pool, subnet.subnet, cursor)
+                start_text, end_text = pool_utils.parse_pool_range(pool_range)
+                start = ipaddress.IPv4Address(start_text)
+                end = ipaddress.IPv4Address(end_text)
+                if start > end:
+                    raise ValueError(f"pool range {pool_range!r} is inverted")
+                resolved.append((k, pool_range, start, end))
+        except ValueError:
+            # Existing bound and pool-resolution diagnostics are more specific.
+            continue
+
+        for pos, (first_index, first_range, first_start, first_end) in enumerate(resolved):
+            for later_index, later_range, later_start, later_end in resolved[pos + 1 :]:
+                if first_start <= later_end and later_start <= first_end:
+                    errors.append(
+                        SubnetConfigError(
+                            message=(
+                                f"DHCPv4 pool {first_index + 1} range {first_range} overlaps "
+                                f"pool {later_index + 1} range {later_range}"
+                            ),
+                            yaml_path=f"dhcp4.subnets[{i}].pools[{later_index}]",
+                            line=_extract_line(raw, ("dhcp4", "subnets", i, "pools", later_index)),
+                            suggestion="adjust the pool ranges so they do not overlap",
+                        )
+                    )
     return errors
 
 
@@ -381,6 +511,58 @@ def _check_pool_bounds_v6(
     return errors
 
 
+def _check_pool_overlaps_v6(
+    subnets: list[SubnetV6Model],
+    raw: CommentedMap,
+) -> list[SubnetConfigError]:
+    """Reject overlaps among IPv6 NA ranges and delegated-prefix spans."""
+    errors: list[SubnetConfigError] = []
+    for i, subnet in enumerate(subnets):
+        resolved: list[tuple[int, str, ipaddress.IPv6Address, ipaddress.IPv6Address]] = []
+        try:
+            for k, pool in enumerate(subnet.pools):
+                if isinstance(pool, PoolV6NaModel):
+                    if pool.range == "auto":
+                        start_text, end_text = pool_utils.calculate_pool_range(str(subnet.subnet))
+                    else:
+                        start_text, end_text = pool_utils.parse_pool_range(pool.range)
+                    start = ipaddress.IPv6Address(start_text)
+                    end = ipaddress.IPv6Address(end_text)
+                    pool_range = f"{start} - {end}"
+                    if start > end:
+                        raise ValueError(f"NA pool range {pool_range!r} is inverted")
+                elif isinstance(pool, PoolV6PdModel):
+                    network = ipaddress.IPv6Network(
+                        f"{pool.prefix}/{pool.prefix_len}", strict=False
+                    )
+                    start, end = network.network_address, network.broadcast_address
+                    pool_range = str(network)
+                else:
+                    continue
+                resolved.append((k, pool_range, start, end))
+        except ValueError:
+            # Existing range/prefix diagnostics own malformed pool findings.
+            continue
+
+        for pos, (first_index, first_range, first_start, first_end) in enumerate(resolved):
+            for later_index, later_range, later_start, later_end in resolved[pos + 1 :]:
+                if first_start <= later_end and later_start <= first_end:
+                    errors.append(
+                        SubnetConfigError(
+                            message=(
+                                f"DHCPv6 pool {first_index + 1} range {first_range} overlaps "
+                                f"pool {later_index + 1} range {later_range}"
+                            ),
+                            yaml_path=f"dhcp6.subnets[{i}].pools[{later_index}]",
+                            line=_extract_line(raw, ("dhcp6", "subnets", i, "pools", later_index)),
+                            suggestion=(
+                                "adjust the NA ranges and PD prefixes so they do not overlap"
+                            ),
+                        )
+                    )
+    return errors
+
+
 def _check_duplicate_reservation_duids_v6(
     subnets: list[SubnetV6Model],
     raw: CommentedMap,
@@ -463,7 +645,9 @@ def validate_classification(
     warnings: list[ConfigWarning] = []
     if config.dhcp4 is not None:
         subnets = config.dhcp4.subnets
-        errors.extend(_check_unknown_class_names(subnets, raw, library))
+        errors.extend(_check_user_class_declarations(config.dhcp4.client_classes, raw))
+        declared_names = {client_class.name for client_class in config.dhcp4.client_classes}
+        errors.extend(_check_unknown_class_names(subnets, raw, library, declared_names))
         warnings.extend(_check_no_catch_all_subnets(subnets, raw))
     if config.dhcp6 is not None:
         errors.extend(_check_unknown_class_names_v6(config.dhcp6.subnets, raw, library))
@@ -475,15 +659,18 @@ def _check_unknown_class_names(
     subnets: list[SubnetV4Model],
     raw: CommentedMap,
     library: DHCPFingerprint | None,
+    declared_names: set[str] | None = None,
 ) -> list[FingerprintError]:
     if library is None:
         return []
+    declared_names = declared_names or set()
     errors: list[FingerprintError] = []
     for i, subnet in enumerate(subnets):
         if subnet.client_class:
             err = _classify_name(
                 subnet.client_class,
                 library,
+                declared_names=declared_names,
                 yaml_path=f"dhcp4.subnets[{i}].client-class",
                 line_loc=("dhcp4", "subnets", i, "client-class"),
                 raw=raw,
@@ -496,6 +683,7 @@ def _check_unknown_class_names(
             err = _classify_name(
                 pool.client_class,
                 library,
+                declared_names=declared_names,
                 yaml_path=f"dhcp4.subnets[{i}].pools[{k}].client-class",
                 line_loc=("dhcp4", "subnets", i, "pools", k, "client-class"),
                 raw=raw,
@@ -565,16 +753,19 @@ def _check_no_catch_all_subnets_v6(
 def _classify_name(
     name: str,
     library: DHCPFingerprint,
+    declared_names: set[str] | None = None,
     *,
     yaml_path: str,
     line_loc: tuple,
     raw: CommentedMap,
 ) -> FingerprintError | None:
-    if _is_builtin_class(name):
+    declared_names = declared_names or set()
+    if _is_builtin_class(name) or name in declared_names:
         return None
     if library.lookup(name) is not None:
         return None
-    matches = library.fuzzy_match(name, n=1)
+    candidates = list(dict.fromkeys([*library._rules, *declared_names]))
+    matches = get_close_matches(name, candidates, n=1)
     suggestion = f'did you mean "{matches[0]}"?' if matches else None
     return FingerprintError(
         message=f'unknown client-class "{name}"',
@@ -582,6 +773,35 @@ def _classify_name(
         line=_extract_line(raw, line_loc),
         suggestion=suggestion,
     )
+
+
+def _check_user_class_declarations(client_classes, raw: CommentedMap) -> list[FingerprintError]:
+    errors: list[FingerprintError] = []
+    seen: set[str] = set()
+    for index, client_class in enumerate(client_classes):
+        name = client_class.name
+        path = f"dhcp4.client-classes[{index}].name"
+        line_loc = ("dhcp4", "client-classes", index, "name")
+        if _is_builtin_class(name):
+            errors.append(
+                FingerprintError(
+                    message=f'user-defined client-class "{name}" collides with a Kea built-in',
+                    yaml_path=path,
+                    line=_extract_line(raw, line_loc),
+                    suggestion="rename the user-defined class",
+                )
+            )
+        if name in seen:
+            errors.append(
+                FingerprintError(
+                    message=f'duplicate user-defined client-class "{name}"',
+                    yaml_path=path,
+                    line=_extract_line(raw, line_loc),
+                    suggestion="declare each client-class name only once",
+                )
+            )
+        seen.add(name)
+    return errors
 
 
 def _check_no_catch_all_subnets(

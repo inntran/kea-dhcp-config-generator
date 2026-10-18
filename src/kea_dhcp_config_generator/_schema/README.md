@@ -9,18 +9,17 @@ before `writer.py` writes anything to disk.
 - **`VERSION`** — pinned Kea version string. One line, trailing newline.
   Read at import time as `output_schema.SCHEMA_VERSION`.
 - **`kea-dhcp4.json`** — JSON Schema (Draft 2020-12). Covers the subset of Kea
-  DHCPv4 keys that `builders/dhcp4.py` currently emits. **Hand-authored as of
-  Story 4.4** — Kea 3.x does not publish a single canonical JSON Schema file.
+  DHCPv4 keys that `builders/dhcp4.py` currently emits. Hand-authored because
+  Kea 3.2.1 does not publish a single canonical JSON Schema file.
   Tight types on known keys; `additionalProperties: true` on objects so that
   forward-compatible Kea key additions do not falsely reject valid configs.
-- **`kea-dhcp6.json`** — stub. DHCPv6 builder lands in Epic 5 (Story 5.2);
-  this file exists so `importlib.resources` access succeeds today.
+- **`kea-dhcp6.json`** — covers the subset of Kea DHCPv6 keys emitted by
+  `builders/dhcp6.py`, following the same partial-schema policy.
 
 ## Pinned version
 
-`3.0.4` — selected per `_bmad-output/planning-artifacts/architecture.md`
-("bundled Kea 3.x JSON schema") and PRD risk notes around Kea 3.x evolution.
-Update both `VERSION` and the corresponding schema files together.
+`3.2.1` — the runtime compatibility target. Update `VERSION`, the schema
+descriptions, and the corresponding tests together when changing the target.
 
 ## Extending the schema
 

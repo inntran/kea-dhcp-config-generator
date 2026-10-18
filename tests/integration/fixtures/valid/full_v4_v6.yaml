@@ -26,7 +26,7 @@ dhcp4:
           ip-address: "10.0.1.200"
           hostname: "host4"
           option-data:
-            - name: bootfile-name
+            - name: boot-file-name
               data: "pxelinux.0"
     - subnet: 10.0.2.0/24
       id: 20

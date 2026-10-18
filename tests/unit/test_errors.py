@@ -352,7 +352,7 @@ def test_validate_strict_promotes_dhcp6_catch_all_warning_to_error(tmp_path: Pat
         '          prefix: "2001:db8:1::"\n'
         "          prefix-len: 48\n"
         "          delegated-len: 64\n"
-        "          client-class: iOS_14_17\n"
+        "          client-class: iOS_14_26\n"
     )
     result = validate(cfg, strict=True)
     assert result.is_valid is False

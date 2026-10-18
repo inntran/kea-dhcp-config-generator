@@ -5,6 +5,8 @@ service definition into Kea DHCPv4 and DHCPv6 JSON. It is based on the current
 loader, input models, builders, validators, bundled samples, and automated test
 suite.
 
+The bundled output schema and runtime checks target **Kea 3.2.1**.
+
 Use it when writing a new configuration, choosing a sample to copy, diagnosing
 a validation failure, or integrating the generator into CI.
 
@@ -49,7 +51,7 @@ YAML file
   -> resolve profiles, options, pool ranges, IDs, and fingerprints
   -> build Dhcp4 and/or Dhcp6 dictionaries
   -> validate each dictionary against the bundled Kea schema
-  -> write formatted JSON with a generator metadata header
+  -> write formatted JSON with generator metadata in protocol user-context
 ```
 
 The stages have deliberately different failure behavior:
@@ -166,6 +168,66 @@ dhcp4:
           hostname: printer-01
 ```
 
+The DHCPv4 header fields `next-server` (an IPv4 address), `server-hostname`,
+and `boot-file-name` can be set globally, on a subnet, or on a host
+reservation. Do not put `next-server` in `option-data`: it is a DHCPv4 header
+field, not a DHCP option. Pools cannot set `next-server`; use client-class
+overrides for per-class values.
+
+DHCPv4 subnet entries also accept `comment`, `interface`, and `allocator`
+(`iterative`, `random`, or `flq`). Pools accept a non-negative `pool-id` and
+`comment`; the output order is `pool`, `pool-id`, `comment`,
+`client-classes`, then `option-data`.
+
+### DHCPv4 global fields
+
+These DHCPv4-only fields are optional: `authoritative` (boolean),
+`multi-threading`, `compatibility`, `option-def`, and `loggers`.
+
+```yaml
+dhcp4:
+  authoritative: true
+  multi-threading:
+    enable-multi-threading: true
+    thread-pool-size: 4
+    packet-queue-size: 64
+  compatibility:
+    lenient-option-parsing: false
+    ignore-rai-link-selection: false
+    ignore-dhcp-server-identifier: false
+    exclude-first-last-24: true
+  option-def:
+    - name: site-id
+      code: 224                  # 1–254
+      type: string
+      space: dhcp4
+      array: false
+      record-types: "uint8,uint16"
+      encapsulate: vendor-opts
+  loggers:
+    - name: kea-dhcp4
+      severity: INFO
+      output_options:
+        - output: /var/log/kea/dhcp4.log
+          maxsize: 1048576
+          maxver: 2
+```
+
+`enable-multi-threading` is required when `multi-threading` is present;
+thread-pool and packet-queue sizes are optional non-negative integers.
+Compatibility accepts only the four boolean keys shown. With
+`exclude-first-last-24: true`, an explicit pool in a `/24` may include the
+network and/or broadcast endpoint; all other pool bounds checks remain in
+force. `option-def` requires each option's name, code (1–254), and type;
+`space`, `array`, `record-types`, and `encapsulate` are optional. Logger
+objects are passed through as plain mappings; use an appropriate writable
+runtime path such as `/var/log/kea/` and validate the completed configuration
+with Kea.
+
+`user-context` is accepted as a plain mapping at DHCPv4 global scope and on
+user-defined client classes. The writer preserves user entries while adding
+its generator provenance.
+
 An IPv4 pool uses exactly one of these forms:
 
 - `range: "start - end"` for an explicit inclusive range. The parser requires
@@ -178,11 +240,15 @@ For ordinary prefixes up to `/30`, automatic allocation excludes the network
 and broadcast addresses. Explicit `/31` and `/32` endpoint ranges are allowed.
 `range: auto` cannot produce a usable range for `/31` or `/32`.
 
+All resolved IPv4 pools in a subnet must be disjoint. The semantic validator
+checks overlap after applying the same cursor-based resolution used by the
+builder, including `auto` and block pools.
+
 Block pools are cursor-based and processed in YAML order. Each block begins on
 the next requested prefix boundary. A later `range: auto` begins after preceding
 block pools, making it useful as a trailing catch-all. Explicit ranges do not
-advance that cursor, so do not mix explicit and calculated ranges without
-checking for overlap yourself.
+advance that cursor, but any resolved overlaps are reported during semantic
+validation.
 
 Subnet IDs are either explicit for every subnet in a protocol stack or omitted
 for every subnet. When omitted, the builder assigns IDs `1`, `2`, ... in YAML
@@ -225,10 +291,22 @@ dhcp6:
 
 ### Client classification
 
-A pool's `client-class` may reference a rule shipped in
-`src/kea_dhcp_config_generator/fingerprints/rules/`. Used rules are deduplicated
-and expanded into top-level Kea `client-classes`; the pool receives Kea's list
-form, `client-classes: [name]`.
+A pool or subnet's `client-class` may reference a built-in Kea class, a rule
+shipped in `src/kea_dhcp_config_generator/fingerprints/rules/`, or a class
+declared in `dhcp4.client-classes`. Library-only rules referenced by the
+configuration are deduplicated in first-reference order, followed by all
+user-declared classes in YAML order and any generated catch-all classes.
+Declarations may override a bundled class: if no `test` or `template-test` is
+given, the library expression is inherited; an explicit expression replaces
+it. `test` and `template-test` are mutually exclusive. A class can also set
+`comment`, `user-context`, `option-data`, `next-server`, `server-hostname`,
+and `boot-file-name`. Duplicate user class names and declarations colliding
+with built-in names are errors.
+
+Template classes used directly as guards match every client with a non-empty
+template expression. For segregation by a particular expanded value, use a
+generated `SPAWN_<template>_<value>` guard, such as
+`SPAWN_IoT_Generic_sensor`.
 
 Pin `fingerprint_library_version` after validating a deployment. A mismatch
 with the installed rule library produces a warning. Unknown class names are
@@ -253,6 +331,13 @@ control-sockets:
   - socket-type: http       # unix, http, or https
     socket-address: 127.0.0.1
     socket-port: 8004
+    authentication:
+      type: basic
+      realm: kea-api
+      directory: /etc/kea/secrets
+      clients:
+        # File contains one line "user:password"; keep it out of git, mode 0600.
+        - password-file: kea-api-credentials
 
 interfaces-config:
   interfaces: ["eth0"]
@@ -273,12 +358,18 @@ hooks-libraries:
 ```
 
 A Unix control socket requires `socket-name`; HTTP and HTTPS require
-`socket-address`. Ports must be between `1` and `65535`. Hook parameters are
-passed through as plain nested JSON-compatible data and are ultimately checked
-by the bundled output schema.
+`socket-address`. HTTP requires basic authentication or the complete TLS file
+set (`trust-anchor`, `cert-file`, and `key-file`); HTTPS requires that TLS file
+set. Unix sockets reject authentication and TLS fields. Ports must be between
+`1` and `65535`. Hook parameters are passed through as plain nested
+JSON-compatible data and are ultimately checked by the bundled output schema.
 
-Do not commit real database passwords or HA secrets. The generator currently
-accepts literal strings and does not interpolate environment variables or
+Basic-auth client credentials must use `password-file`, optionally with
+`user-file`; Kea 3.2 rejects clear-text `user` and `password` fields. The file
+contains a single `user:password` line when using `password-file` alone, and
+file names are resolved under `directory`. Keep credential files out of git
+and restrict them to mode `0600`. Keep database passwords and HA secrets out of
+git as well. The generator does not interpolate environment variables or
 resolve secret stores.
 
 ## Validation coverage and boundaries
@@ -286,8 +377,10 @@ resolve secret stores.
 Current semantic validation detects:
 
 - overlapping subnets within each protocol stack;
+- overlapping resolved DHCPv4 pools and overlapping DHCPv6 NA/PD pool spans;
 - explicit NA/address pools outside their parent subnet or inverted ranges;
-- an IPv4 pool ending at a broadcast address for prefixes up to `/30`;
+- IPv4 pool ranges outside their subnet or using network/broadcast endpoints
+  where reserved (except `/24` endpoints when `exclude-first-last-24` is true);
 - duplicate IPv4 reservation addresses within a subnet;
 - duplicate DHCPv6 DUIDs or canonicalized IPv6 reservation addresses within a
   subnet;
@@ -298,12 +391,8 @@ Current semantic validation detects:
 Important current boundaries:
 
 - Duplicate reservation identifiers are checked within a subnet, not globally.
-- The semantic layer does not currently detect overlap between two explicit
-  pools in the same subnet.
 - Explicit IPv4 reservation addresses are not semantically checked for subnet
   containment or collision with dynamic pools.
-- Custom class definitions cannot be declared in the input format. Apart from
-  accepted Kea built-ins, `client-class` must name a shipped fingerprint rule.
 - Successful generator validation means the emitted structure matches the
   bundled schema; it does not prove that local interfaces, hook libraries,
   database credentials, or runtime services exist.
@@ -352,6 +441,14 @@ uv run pytest
 uv run ruff check .
 ```
 
+The default pytest run excludes the optional Podman-backed Kea runtime tests.
+Build the Kea 3.2.1 image and run those checks with:
+
+```bash
+podman build -t localhost/kea-test:3.2 tests/integration/kea
+uv run pytest -m kea
+```
+
 The tests are organized by responsibility:
 
 - `tests/unit/test_loader.py` covers YAML parsing and source locations.
@@ -374,4 +471,3 @@ checks if needed, the appropriate builder, schema expectations, one focused
 unit test, and a valid or invalid integration fixture. If generated JSON changes
 intentionally, update the matching golden file and review the diff rather than
 blindly regenerating it.
-

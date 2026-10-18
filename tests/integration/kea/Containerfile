@@ -1,0 +1,4 @@
+# Kea 3.2.x test image for tests/integration/test_kea_runtime.py
+#   podman build -t localhost/kea-test:3.2 tests/integration/kea
+FROM registry.access.redhat.com/ubi10/ubi
+RUN curl -1sLf https://dl.cloudsmith.io/public/isc/kea-3-2/setup.rpm.sh | bash && dnf install -y --disablerepo='rhel-*' --disablerepo='codeready-*' isc-kea-dhcp4 isc-kea-dhcp6 isc-kea-hooks isc-kea-pgsql isc-kea-mysql && dnf clean all

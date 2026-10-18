@@ -369,12 +369,8 @@ def test_build_dhcp6_with_control_socket():
         {
             "dhcp6": {
                 "valid-lifetime": 7200,
-                "control-sockets": [
-                    {"socket-type": "unix", "socket-name": "kea6-ctrl-socket"}
-                ],
-                "subnets": [
-                    {"subnet": "2001:db8:1::/64"}
-                ]
+                "control-sockets": [{"socket-type": "unix", "socket-name": "kea6-ctrl-socket"}],
+                "subnets": [{"subnet": "2001:db8:1::/64"}],
             }
         }
     )
@@ -382,6 +378,46 @@ def test_build_dhcp6_with_control_socket():
     assert "control-sockets" in result["Dhcp6"]
     assert result["Dhcp6"]["control-sockets"][0]["socket-type"] == "unix"
     assert result["Dhcp6"]["control-sockets"][0]["socket-name"] == "kea6-ctrl-socket"
+
+
+def test_control_socket_authentication_tls_key_order_and_omissions():
+    config = GlobalConfig.model_validate(
+        {
+            "dhcp6": {
+                "control-sockets": [
+                    {
+                        "socket-type": "https",
+                        "socket-address": "::1",
+                        "authentication": {
+                            "type": "basic",
+                            "realm": "Kea",
+                            "clients": [{"password-file": "kea-api-credentials"}],
+                        },
+                        "trust-anchor": "/etc/kea/ca.pem",
+                        "cert-file": "/etc/kea/cert.pem",
+                        "key-file": "/etc/kea/key.pem",
+                        "cert-required": True,
+                    }
+                ],
+                "subnets": [],
+            }
+        }
+    )
+    socket = build(config)["Dhcp6"]["control-sockets"][0]
+    assert list(socket) == [
+        "socket-type",
+        "socket-address",
+        "authentication",
+        "trust-anchor",
+        "cert-file",
+        "key-file",
+        "cert-required",
+    ]
+    assert socket["authentication"] == {
+        "type": "basic",
+        "realm": "Kea",
+        "clients": [{"password-file": "kea-api-credentials"}],
+    }
 
 
 def test_build_dhcp6_with_lease_database():
@@ -393,11 +429,9 @@ def test_build_dhcp6_with_lease_database():
                 "lease-database": {
                     "type": "memfile",
                     "persist": True,
-                    "name": "/var/lib/kea/dhcp6.leases"
+                    "name": "/var/lib/kea/dhcp6.leases",
                 },
-                "subnets": [
-                    {"subnet": "2001:db8:1::/64"}
-                ]
+                "subnets": [{"subnet": "2001:db8:1::/64"}],
             }
         }
     )

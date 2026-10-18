@@ -18,15 +18,15 @@ def test_instantiation_loads_at_least_ten_rules(lib):
 
 def test_lookup_existing_rule_returns_dict(lib):
     """AC #2: lookup returns a dict (not None) for a known rule."""
-    result = lib.lookup("iOS_14_17")
+    result = lib.lookup("iOS_14_26")
     assert result is not None
     assert isinstance(result, dict)
 
 
 def test_lookup_result_has_required_keys(lib):
     """AC #2: returned dict contains all required fields."""
-    result = lib.lookup("iOS_14_17")
-    assert result["name"] == "iOS_14_17"
+    result = lib.lookup("iOS_14_26")
+    assert result["name"] == "iOS_14_26"
     assert "kea_version_min" in result
     assert "kea_version_max" in result
     assert "source" in result
@@ -35,7 +35,7 @@ def test_lookup_result_has_required_keys(lib):
 
 def test_lookup_result_has_exactly_one_expression_key(lib):
     """AC #2 & #4: exactly one of test or template-test, never both."""
-    result = lib.lookup("iOS_14_17")
+    result = lib.lookup("iOS_14_26")
     assert ("test" in result) != ("template-test" in result), (
         "Rule must have exactly one of 'test' or 'template-test'"
     )
@@ -50,6 +50,21 @@ def test_all_rules_have_exactly_one_expression_key(lib):
             f"Rule '{name}': must have exactly one of 'test' or 'template-test', "
             f"got test={has_test}, template-test={has_template}"
         )
+
+
+def test_all_rules_are_marked_validated_against_kea_321(lib):
+    assert {rule["validated_against"] for rule in lib._rules.values()} == {"3.2.1"}
+
+
+def test_ios_14_26_rule_has_updated_prl_patterns_and_provenance(lib):
+    rule = lib.lookup("iOS_14_26")
+    assert rule is not None
+    assert rule["test"] == (
+        "option[55].hex == 0x017903060f6c7277a2fc or "
+        "option[55].hex == 0x017903060f6c7277fc or "
+        "option[55].hex == 0x017903060f7277fc"
+    )
+    assert rule["source"] == "DHCP PRL patterns validated from iOS 14–26 devices"
 
 
 def test_lookup_nonexistent_returns_none(lib):
@@ -155,7 +170,7 @@ def test_version_pinning_mismatch_message_contains_installed_version():
 def test_fuzzy_match_close_name_returns_suggestion(lib):
     """AC #4: fuzzy_match on a near-miss name returns the close rule."""
     result = lib.fuzzy_match("iOS_14_16")
-    assert "iOS_14_17" in result
+    assert "iOS_14_26" in result
 
 
 def test_fuzzy_match_transposition_typo(lib):

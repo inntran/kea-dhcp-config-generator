@@ -12,7 +12,7 @@ dhcp4:
     - subnet: 192.168.1.0/24
       pools:
         - range: 192.168.1.100 - 192.168.1.200
-          client-class: iOS_14_17
+          client-class: iOS_14_26
         - range: 192.168.1.201 - 192.168.1.250   # catch-all
 
 dhcp6:
@@ -25,11 +25,11 @@ dhcp6:
         # NA (non-temporary address) pool — hands out individual IPv6 addresses.
         - pool-type: na
           range: auto
-        # PD (prefix delegation) pool — hands out /64s carved from 2001:db8:1::/48.
+        # PD (prefix delegation) pool — hands out /64s carved from 2001:db8:100::/40.
         # Kea does not require the PD prefix to sit inside the subnet prefix.
         - pool-type: pd
-          prefix: "2001:db8:1::"
-          prefix-len: 48
+          prefix: "2001:db8:100::"
+          prefix-len: 40
           delegated-len: 64
       reservations:
         # DHCPv6 reservations are DUID-based (not MAC).

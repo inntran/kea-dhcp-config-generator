@@ -8,6 +8,13 @@ dhcp4:
     - socket-type: http
       socket-address: 127.0.0.1
       socket-port: 8004
+      authentication:
+        type: basic
+        realm: kea-api
+        directory: /etc/kea/secrets
+        clients:
+          # File contains one line "user:password"; keep it out of git, mode 0600.
+          - password-file: kea-api-credentials
 
   subnets:
     - subnet: 10.0.0.0/24

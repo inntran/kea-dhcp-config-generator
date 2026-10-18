@@ -65,7 +65,7 @@ dhcp4:
       valid-lifetime: 2h  # mobile leases churn faster than desktops
       pools:
         - range: "10.1.20.20 - 10.1.20.90"
-          client-class: iOS_14_17
+          client-class: iOS_14_26
         - range: "10.1.20.91 - 10.1.20.110"
           client-class: iOS_9_13
         - range: "10.1.20.111 - 10.1.20.180"

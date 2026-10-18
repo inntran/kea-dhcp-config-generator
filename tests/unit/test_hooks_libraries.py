@@ -19,14 +19,8 @@ def test_hooks_library_with_parameters():
     data = {
         "library": "libdhcp_ha.so",
         "parameters": {
-            "high-availability": [
-                {
-                    "this-server-name": "dhcp1",
-                    "mode": "hot-standby",
-                    "peers": []
-                }
-            ]
-        }
+            "high-availability": [{"this-server-name": "dhcp1", "mode": "hot-standby", "peers": []}]
+        },
     }
     model = HooksLibraryModel(**data)
     assert model.library == "libdhcp_ha.so"

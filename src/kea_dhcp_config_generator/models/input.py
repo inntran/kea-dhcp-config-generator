@@ -19,7 +19,7 @@ YAML key conventions:
 from __future__ import annotations
 
 import re
-from ipaddress import IPv6Network
+from ipaddress import IPv4Address, IPv6Network
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -27,7 +27,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
+    StrictInt,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -47,6 +50,16 @@ def _require_ascii(v: str) -> str:
 
 
 AsciiStr = Annotated[str, AfterValidator(_require_ascii)]
+
+
+def _require_ipv4(v: str) -> str:
+    try:
+        return str(IPv4Address(v))
+    except ValueError as exc:
+        raise ValueError("must be a valid IPv4 address") from exc
+
+
+IPv4Str = Annotated[str, AfterValidator(_require_ipv4)]
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +205,46 @@ class OptionProfileModel(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class ControlSocketClientModel(BaseModel):
+    """Basic-auth client credentials."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    user_file: AsciiStr | None = Field(None, alias="user-file")
+    password_file: AsciiStr | None = Field(None, alias="password-file")
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_cleartext_credentials(cls, value: Any) -> Any:
+        """Kea 3.2 rejects clear-text basic-auth client credentials."""
+        if isinstance(value, dict) and any(key in value for key in ("user", "password")):
+            raise ValueError(
+                "Kea 3.2 rejects clear-text credentials; use user-file/password-file "
+                "under authentication.directory"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def validate_credentials(self) -> ControlSocketClientModel:
+        """Require a password file, optionally paired with a separate user file."""
+        if self.password_file is None:
+            raise ValueError("a basic-auth client requires 'password-file'")
+        return self
+
+
+class ControlSocketAuthenticationModel(BaseModel):
+    """Basic authentication configuration for HTTP control sockets."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    type: Literal["basic"]
+    realm: AsciiStr | None = None
+    directory: AsciiStr | None = None
+    clients: list[ControlSocketClientModel] = Field(default_factory=list)
+
+
 class ControlSocketModel(BaseModel):
-    """Control socket configuration for API access (Kea 3.2.0+)."""
+    """Control socket configuration for API access (Kea 3.2.1+)."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -201,14 +252,34 @@ class ControlSocketModel(BaseModel):
     socket_name: AsciiStr | None = Field(None, alias="socket-name")
     socket_address: AsciiStr | None = Field(None, alias="socket-address")
     socket_port: int | None = Field(None, alias="socket-port", ge=1, le=65535)
+    authentication: ControlSocketAuthenticationModel | None = Field(None)
+    trust_anchor: AsciiStr | None = Field(None, alias="trust-anchor")
+    cert_file: AsciiStr | None = Field(None, alias="cert-file")
+    key_file: AsciiStr | None = Field(None, alias="key-file")
+    cert_required: bool | None = Field(None, alias="cert-required")
 
     @model_validator(mode="after")
     def validate_socket_config(self) -> ControlSocketModel:
-        """Ensure unix sockets have socket-name; http(s) have address."""
+        """Require address and transport security appropriate to the socket type."""
         if self.socket_type == "unix" and not self.socket_name:
             raise ValueError("unix socket requires 'socket-name'")
         if self.socket_type in ("http", "https") and not self.socket_address:
             raise ValueError(f"{self.socket_type} socket requires 'socket-address'")
+        tls_files = (self.trust_anchor, self.cert_file, self.key_file)
+        has_any_tls_file = any(value is not None for value in tls_files)
+        has_all_tls_files = all(value is not None for value in tls_files)
+        if has_any_tls_file and not has_all_tls_files:
+            raise ValueError("trust-anchor, cert-file, and key-file must be provided all together")
+        if self.socket_type == "unix" and (
+            self.authentication is not None or has_any_tls_file or self.cert_required is not None
+        ):
+            raise ValueError("authentication and TLS fields are not supported on unix sockets")
+        if self.socket_type == "https" and not has_all_tls_files:
+            raise ValueError("https socket requires trust-anchor, cert-file, and key-file")
+        if self.socket_type == "http" and self.authentication is None and not has_all_tls_files:
+            raise ValueError(
+                "unsecured HTTP control channel is not supported; configure authentication or TLS"
+            )
         return self
 
 
@@ -218,20 +289,41 @@ class ControlSocketModel(BaseModel):
 
 
 def _to_plain(v: Any) -> Any:
-    """Recursively strip ruamel CommentedMap/CommentedSeq down to dict/list.
+    """Recursively convert ruamel round-trip containers and scalars to builtins.
 
     parameters is typed dict[str, Any], so Pydantic passes nested YAML
     containers through unconverted; jsonschema_rs's Rust validator rejects
-    those types outright, so they must be plain before reaching the builder.
+    ruamel containers and scalar subclasses outright, so they must be plain
+    before reaching the builder.
     """
     if isinstance(v, dict):
-        return {k: _to_plain(x) for k, x in v.items()}
+        return {_to_plain(k): _to_plain(x) for k, x in v.items()}
     if isinstance(v, list):
         return [_to_plain(x) for x in v]
+    if isinstance(v, bool):
+        return bool(v)
+    if isinstance(v, int):
+        return int(v)
+    if isinstance(v, float):
+        return float(v)
+    if isinstance(v, str):
+        return str(v)
     return v
 
 
-class HooksLibraryModel(BaseModel):
+_PASSTHROUGH_FIELDS = frozenset({"option_data", "parameters", "user_context", "loggers"})
+
+
+class PlainPassthroughModel(BaseModel):
+    @field_validator("*", mode="before")
+    @classmethod
+    def normalize_passthrough_fields(cls, value: Any, info: ValidationInfo) -> Any:
+        if info.field_name in _PASSTHROUGH_FIELDS:
+            return _to_plain(value)
+        return value
+
+
+class HooksLibraryModel(PlainPassthroughModel):
     """Hook library configuration (Kea 3.2.0+)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -239,10 +331,76 @@ class HooksLibraryModel(BaseModel):
     library: AsciiStr = Field(...)
     parameters: dict[str, Any] | None = Field(None)
 
-    @field_validator("parameters", mode="before")
+
+# ---------------------------------------------------------------------------
+# DHCPv4 classification and server options
+# ---------------------------------------------------------------------------
+
+
+class ClientClassV4Model(PlainPassthroughModel):
+    """User-defined Kea DHCPv4 client class."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    name: Annotated[AsciiStr, Field(min_length=1)]
+    test: AsciiStr | None = None
+    template_test: AsciiStr | None = Field(None, alias="template-test")
+    comment: AsciiStr | None = None
+    user_context: dict[str, Any] | None = Field(None, alias="user-context")
+    option_data: list[dict[str, Any]] = Field(default_factory=list, alias="option-data")
+    next_server: IPv4Str | None = Field(None, alias="next-server")
+    server_hostname: AsciiStr | None = Field(None, alias="server-hostname")
+    boot_file_name: AsciiStr | None = Field(None, alias="boot-file-name")
+
+    @field_validator("name")
     @classmethod
-    def normalize_parameters(cls, v: Any) -> Any:
-        return _to_plain(v)
+    def validate_name(cls, value: str) -> str:
+        if "'" in value or "\n" in value or "\r" in value:
+            raise ValueError("name must not contain apostrophes or newlines")
+        return value
+
+    @model_validator(mode="after")
+    def validate_expression(self) -> ClientClassV4Model:
+        if self.test is not None and self.template_test is not None:
+            raise ValueError("'test' and 'template-test' are mutually exclusive")
+        return self
+
+
+class MultiThreadingV4Model(BaseModel):
+    """DHCPv4 multi-threading configuration."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    enable_multi_threading: StrictBool = Field(alias="enable-multi-threading")
+    thread_pool_size: StrictInt | None = Field(None, alias="thread-pool-size", ge=0)
+    packet_queue_size: StrictInt | None = Field(None, alias="packet-queue-size", ge=0)
+
+
+class CompatibilityV4Model(BaseModel):
+    """Supported DHCPv4 compatibility switches."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    lenient_option_parsing: StrictBool | None = Field(None, alias="lenient-option-parsing")
+    ignore_rai_link_selection: StrictBool | None = Field(None, alias="ignore-rai-link-selection")
+    ignore_dhcp_server_identifier: StrictBool | None = Field(
+        None, alias="ignore-dhcp-server-identifier"
+    )
+    exclude_first_last_24: StrictBool | None = Field(None, alias="exclude-first-last-24")
+
+
+class OptionDefinitionV4Model(BaseModel):
+    """Custom DHCPv4 option definition."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    name: Annotated[AsciiStr, Field(min_length=1)]
+    code: StrictInt = Field(ge=1, le=254)
+    type: Annotated[AsciiStr, Field(min_length=1)]
+    space: AsciiStr | None = None
+    array: StrictBool | None = None
+    record_types: AsciiStr | None = Field(None, alias="record-types")
+    encapsulate: AsciiStr | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +442,7 @@ class LeaseDbModel(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class PoolV4Model(BaseModel):
+class PoolV4Model(PlainPassthroughModel):
     """IPv4 DHCP pool configuration (FR7, FR9).
 
     Either ``range`` or (``block_size`` + ``block_count``) must be set, never
@@ -302,6 +460,8 @@ class PoolV4Model(BaseModel):
     skip_start: int = Field(0, alias="skip-start")
     skip_end: int = Field(0, alias="skip-end")
     client_class: AsciiStr | None = Field(None, alias="client-class")
+    pool_id: StrictInt | None = Field(None, alias="pool-id", ge=0)
+    comment: AsciiStr | None = None
     option_data: list[dict[str, Any]] = Field(default_factory=list, alias="option-data")
 
     @model_validator(mode="after")
@@ -363,7 +523,7 @@ PoolV6Model = Annotated[
 # ---------------------------------------------------------------------------
 
 
-class HostReservationV4Model(BaseModel):
+class HostReservationV4Model(PlainPassthroughModel):
     """MAC-based host reservation for DHCPv4 (FR11)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -371,10 +531,13 @@ class HostReservationV4Model(BaseModel):
     hw_address: AsciiStr = Field(alias="hw-address")
     ip_address: AsciiStr = Field(alias="ip-address")
     hostname: AsciiStr | None = None
+    next_server: IPv4Str | None = Field(None, alias="next-server")
+    server_hostname: AsciiStr | None = Field(None, alias="server-hostname")
+    boot_file_name: AsciiStr | None = Field(None, alias="boot-file-name")
     option_data: list[dict[str, Any]] = Field(default_factory=list, alias="option-data")
 
 
-class HostReservationV6Model(BaseModel):
+class HostReservationV6Model(PlainPassthroughModel):
     """DUID-based host reservation for DHCPv6 (FR17)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -390,19 +553,25 @@ class HostReservationV6Model(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SubnetV4Model(BaseModel):
+class SubnetV4Model(PlainPassthroughModel):
     """DHCPv4 subnet with pools and reservations (FR6–FR13)."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     subnet: AsciiStr  # CIDR: "10.0.1.0/24"
     id: int | None = Field(None, ge=1)  # auto-assigned by builder if absent (FR13)
+    comment: AsciiStr | None = None
+    interface: AsciiStr | None = None
+    allocator: Literal["iterative", "random", "flq"] | None = None
     pools: list[PoolV4Model] = Field(default_factory=list)
     reservations: list[HostReservationV4Model] = Field(default_factory=list)
     option_profile: AsciiStr | None = None  # tool-invented key; no alias needed
     valid_lifetime: int | None = Field(None, alias="valid-lifetime")
     renew_timer: int | None = Field(None, alias="renew-timer")
     rebind_timer: int | None = Field(None, alias="rebind-timer")
+    next_server: IPv4Str | None = Field(None, alias="next-server")
+    server_hostname: AsciiStr | None = Field(None, alias="server-hostname")
+    boot_file_name: AsciiStr | None = Field(None, alias="boot-file-name")
     dns_servers: list[AsciiStr] = Field(default_factory=list, alias="dns-servers")
     domain_name: AsciiStr | None = Field(None, alias="domain-name")
     ntp_servers: list[AsciiStr] = Field(default_factory=list, alias="ntp-servers")
@@ -418,7 +587,7 @@ class SubnetV4Model(BaseModel):
         return _parse_duration(v)
 
 
-class SubnetV6Model(BaseModel):
+class SubnetV6Model(PlainPassthroughModel):
     """DHCPv6 subnet with NA pools, PD pools, and reservations (FR14–FR18).
 
     ``pools`` is a single list whose entries are a discriminated union of NA and
@@ -483,14 +652,18 @@ class SubnetV6Model(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class Dhcp4Config(BaseModel):
+class Dhcp4Config(PlainPassthroughModel):
     """Global DHCPv4 configuration section."""
 
     model_config = ConfigDict(populate_by_name=True)
 
+    user_context: dict[str, Any] | None = Field(None, alias="user-context")
     valid_lifetime: int | None = Field(None, alias="valid-lifetime")
     renew_timer: int | None = Field(None, alias="renew-timer")
     rebind_timer: int | None = Field(None, alias="rebind-timer")
+    next_server: IPv4Str | None = Field(None, alias="next-server")
+    server_hostname: AsciiStr | None = Field(None, alias="server-hostname")
+    boot_file_name: AsciiStr | None = Field(None, alias="boot-file-name")
     dns_servers: list[AsciiStr] = Field(default_factory=list, alias="dns-servers")
     domain_name: AsciiStr | None = Field(None, alias="domain-name")
     ntp_servers: list[AsciiStr] = Field(default_factory=list, alias="ntp-servers")
@@ -501,6 +674,12 @@ class Dhcp4Config(BaseModel):
     hooks_libraries: list[HooksLibraryModel] | None = Field(None, alias="hooks-libraries")
     interfaces_config: InterfacesConfigModel | None = Field(None, alias="interfaces-config")
     lease_database: LeaseDbModel | None = Field(None, alias="lease-database")
+    authoritative: StrictBool | None = None
+    multi_threading: MultiThreadingV4Model | None = Field(None, alias="multi-threading")
+    compatibility: CompatibilityV4Model | None = None
+    option_def: list[OptionDefinitionV4Model] | None = Field(None, alias="option-def")
+    client_classes: list[ClientClassV4Model] = Field(default_factory=list, alias="client-classes")
+    loggers: list[dict[str, Any]] | None = None
 
     @field_validator("valid_lifetime", "renew_timer", "rebind_timer", mode="before")
     @classmethod
@@ -510,7 +689,7 @@ class Dhcp4Config(BaseModel):
         return _parse_duration(v)
 
 
-class Dhcp6Config(BaseModel):
+class Dhcp6Config(PlainPassthroughModel):
     """Global DHCPv6 configuration section."""
 
     model_config = ConfigDict(populate_by_name=True)

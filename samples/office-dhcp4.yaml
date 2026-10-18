@@ -22,19 +22,20 @@ dhcp4:
       # Per-subnet overrides win over the global values above.
       valid-lifetime: 2h
       pools:
-        # A class-restricted pool: only clients matching the iOS_14_17
+        # A class-restricted pool: only clients matching the iOS_14_26
         # fingerprint rule draw from this range. The rule is expanded into a
         # top-level Kea `client-classes` entry automatically.
         - range: 10.0.10.50 - 10.0.10.99
-          client-class: iOS_14_17
+          client-class: iOS_14_26
         # A catch-all pool (no client-class) so unmatched clients still get a
         # lease. Because this subnet also has a class-restricted pool, the tool
         # auto-generates a `CatchAll_<id>` class (test: not member(<each used
         # class>)) and guards this pool with it, so it serves only clients that
         # match none of the restricted classes. `skip-start` keeps the first 10
-        # host addresses free.
-        - range: auto
-          skip-start: 10
+        # Keep the first 10 host addresses free and catch clients on each side
+        # of the explicit iOS range without overlapping it.
+        - range: 10.0.10.11 - 10.0.10.49
+        - range: 10.0.10.100 - 10.0.10.254
       reservations:
         # MAC-based static reservation.
         - hw-address: "aa:bb:cc:dd:ee:ff"

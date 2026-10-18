@@ -1,4 +1,4 @@
-"""Kea 3.x JSON schema conformance validation.
+"""Kea 3.2.1 JSON schema conformance validation.
 
 Compiles the bundled ``_schema/kea-dhcp{4,6}.json`` validators once at import
 time and exposes :func:`validate_dhcp4` / :func:`validate_dhcp6`, which raise
@@ -70,9 +70,8 @@ def validate_dhcp4(config_dict: dict) -> None:
 
     Args:
         config_dict: The dict returned by ``builders.dhcp4.build(...)`` —
-            shape ``{"Dhcp4": {...}}``. **Must NOT include the
-            ``_kea-config-generator`` metadata header that ``writer.py``
-            injects later.**
+            shape ``{"Dhcp4": {...}}``. Writer metadata is inserted later into
+            the protocol's ``user-context``.
 
     Raises:
         ConfigError: A single error describing the first schema violation
@@ -89,9 +88,8 @@ def validate_dhcp6(config_dict: dict) -> None:
 
     Args:
         config_dict: The dict returned by ``builders.dhcp6.build(...)`` —
-            shape ``{"Dhcp6": {...}}``. **Must NOT include the
-            ``_kea-config-generator`` metadata header that ``writer.py``
-            injects later.**
+            shape ``{"Dhcp6": {...}}``. Writer metadata is inserted later into
+            the protocol's ``user-context``.
 
     Raises:
         ConfigError: A single error describing the first schema violation

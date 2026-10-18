@@ -70,6 +70,44 @@ def test_pool_end_at_broadcast_yields_specific_suggestion(tmp_path):
     assert err.yaml_path == "dhcp4.subnets[0].pools[0].range"
 
 
+@pytest.mark.parametrize(
+    "pool_range",
+    [
+        "10.0.1.0 - 10.0.1.20",
+        "10.0.1.200 - 10.0.1.255",
+        "10.0.1.0 - 10.0.1.255",
+    ],
+)
+def test_compatibility_allows_slash24_network_and_broadcast_endpoints(tmp_path, pool_range):
+    yaml_text = (
+        "dhcp4:\n"
+        "  compatibility:\n"
+        "    exclude-first-last-24: true\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        f'        - range: "{pool_range}"\n'
+    )
+    errors = _run(tmp_path, yaml_text)
+    assert not any(
+        "outside subnet" in error.message or "broadcast" in error.message for error in errors
+    )
+
+
+def test_compatibility_endpoint_exception_is_only_for_slash24(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  compatibility:\n"
+        "    exclude-first-last-24: true\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.0.0/23\n"
+        "      pools:\n"
+        '        - range: "10.0.0.0 - 10.0.1.255"\n'
+    )
+    errors = _run(tmp_path, yaml_text)
+    assert any("broadcast" in error.message for error in errors)
+
+
 # ---- AC #3: pool out of bounds ----
 
 
@@ -272,6 +310,109 @@ def test_validate_semantic_never_raises(tmp_path):
     assert isinstance(errors, list)
 
 
+def test_option_data_next_server_is_rejected_at_every_dhcp4_scope(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  option-data:\n"
+        "    - name: next-server\n"
+        "      data: 10.0.1.5\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      option-data:\n"
+        "        - name: next-server\n"
+        "          data: 10.0.1.6\n"
+        "      pools:\n"
+        "        - range: 10.0.1.10 - 10.0.1.20\n"
+        "          option-data:\n"
+        "            - name: next-server\n"
+        "              data: 10.0.1.7\n"
+        "      reservations:\n"
+        "        - hw-address: aa:bb:cc:dd:ee:ff\n"
+        "          ip-address: 10.0.1.8\n"
+        "          option-data:\n"
+        "            - name: next-server\n"
+        "              data: 10.0.1.9\n"
+    )
+    errors = _run(tmp_path, yaml_text)
+    assert len(errors) == 4
+    assert all("DHCPv4 header field" in error.message for error in errors)
+    assert all(error.suggestion and "pools cannot set it" in error.suggestion for error in errors)
+    assert [error.yaml_path for error in errors] == [
+        "dhcp4.option-data[0].name",
+        "dhcp4.subnets[0].option-data[0].name",
+        "dhcp4.subnets[0].pools[0].option-data[0].name",
+        "dhcp4.subnets[0].reservations[0].option-data[0].name",
+    ]
+    assert all(error.line is not None for error in errors)
+
+
+def test_resolved_v4_auto_pool_overlaps_explicit_pool(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        "        - range: 10.0.1.10 - 10.0.1.50\n"
+        "        - range: auto\n"
+    )
+    errors = _run(tmp_path, yaml_text)
+    overlap = next(
+        error for error in errors if "pool" in error.message and "overlap" in error.message
+    )
+    assert "10.0.1.10 - 10.0.1.50" in overlap.message
+    assert "10.0.1.1 - 10.0.1.254" in overlap.message
+    assert overlap.yaml_path == "dhcp4.subnets[0].pools[1]"
+    assert overlap.line == 6
+
+
+def test_unresolvable_v4_block_pool_is_reported_without_overlap_error(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        "        - block-size: 24\n"
+        "          block-count: 2\n"
+    )
+    errors = _run(tmp_path, yaml_text)
+    assert len(errors) == 1
+    assert "exceeds the subnet's usable range" in errors[0].message
+    assert errors[0].yaml_path == "dhcp4.subnets[0].pools[0]"
+    assert errors[0].line == 5
+
+
+@pytest.mark.parametrize(
+    ("first_pool", "second_pool"),
+    [
+        (
+            '{pool-type: na, range: "2001:db8:1::1 - 2001:db8:1::20"}',
+            '{pool-type: na, range: "2001:db8:1::10 - 2001:db8:1::30"}',
+        ),
+        (
+            '{pool-type: pd, prefix: "2001:db8:1::", prefix-len: 48, delegated-len: 56}',
+            '{pool-type: pd, prefix: "2001:db8:1::", prefix-len: 52, delegated-len: 60}',
+        ),
+        (
+            '{pool-type: na, range: "2001:db8:1::10 - 2001:db8:1::20"}',
+            '{pool-type: pd, prefix: "2001:db8:1::", prefix-len: 48, delegated-len: 56}',
+        ),
+    ],
+)
+def test_dhcp6_na_and_pd_pool_ranges_must_be_pairwise_disjoint(tmp_path, first_pool, second_pool):
+    yaml_text = (
+        'dhcp6:\n  subnets:\n    - subnet: "2001:db8::/32"\n      pools:\n'
+        f"        - {first_pool}\n"
+        f"        - {second_pool}\n"
+    )
+    errors = _run(tmp_path, yaml_text)
+    overlap = next(
+        error for error in errors if "pool" in error.message and "overlap" in error.message
+    )
+    assert overlap.yaml_path == "dhcp6.subnets[0].pools[1]"
+    assert overlap.line is not None
+    assert "2001:db8:1:" in overlap.message
+
+
 # ---- Story 4.3 tests: validate_classification() ----
 
 
@@ -359,6 +500,73 @@ def test_subnet_level_unknown_class_yields_error(tmp_path):
     errors, warnings = _run_class(tmp_path, yaml_text)
     assert len(errors) == 1
     assert errors[0].yaml_path == "dhcp4.subnets[0].client-class"
+
+
+def test_user_classes_and_declared_spawned_classes_are_valid_references(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  client-classes:\n"
+        "    - name: DeviceVendor\n"
+        "      template-test: option[60].text\n"
+        "    - name: SPAWN_DeviceVendor_camera\n"
+        "    - name: LocalClass\n"
+        "      test: \"option[60].text == 'local'\"\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      client-class: LocalClass\n"
+        "      pools:\n"
+        "        - range: 10.0.1.10 - 10.0.1.50\n"
+        "          client-class: SPAWN_DeviceVendor_camera\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert errors == []
+
+
+def test_undeclared_spawned_class_reference_is_unknown(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  client-classes:\n"
+        "    - name: DeviceVendor\n"
+        "      template-test: option[60].text\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        "        - range: 10.0.1.10 - 10.0.1.50\n"
+        "          client-class: SPAWN_DeviceVendor_camera\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 1
+    assert "unknown client-class" in errors[0].message
+
+
+def test_duplicate_and_builtin_user_classes_are_collected(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  client-classes:\n"
+        "    - {name: Duplicate, test: 'true'}\n"
+        "    - {name: Duplicate, test: 'false'}\n"
+        "    - {name: KNOWN, test: 'true'}\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 2
+    assert any("duplicate" in error.message for error in errors)
+    assert any("built-in" in error.message for error in errors)
+
+
+def test_unknown_reference_suggests_declared_user_class(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  client-classes:\n"
+        "    - {name: LocalDevices, test: 'true'}\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        "        - range: auto\n"
+        "          client-class: LocalDevice\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 1
+    assert errors[0].suggestion == 'did you mean "LocalDevices"?'
 
 
 def test_no_catch_all_subnet_yields_warning(tmp_path):
@@ -664,7 +872,7 @@ def test_dhcp6_all_class_restricted_subnet_yields_warning(tmp_path):
         '          prefix: "2001:db8:1::"\n'
         "          prefix-len: 48\n"
         "          delegated-len: 64\n"
-        "          client-class: iOS_14_17\n"
+        "          client-class: iOS_14_26\n"
     )
     errors, warnings = _run_class(tmp_path, yaml_text)
     assert errors == []

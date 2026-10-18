@@ -12,7 +12,7 @@ dhcp6:
     - subnet: 2001:db8:10::/64
       pools:
         - pool-type: na
-          range: auto
-          client-class: iOS_14_17
+          range: "2001:db8:10::100 - 2001:db8:10::1ff"
+          client-class: iOS_14_26
         - pool-type: na
           range: "2001:db8:10::200 - 2001:db8:10::2ff"

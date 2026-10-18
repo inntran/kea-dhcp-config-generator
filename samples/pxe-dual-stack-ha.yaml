@@ -33,6 +33,13 @@ dhcp4:
     - socket-type: http
       socket-address: 127.0.0.1
       socket-port: 8004
+      authentication:
+        type: basic
+        realm: kea-api
+        directory: /etc/kea/secrets
+        clients:
+          # File contains one line "user:password"; keep it out of git, mode 0600.
+          - password-file: kea-api-credentials
 
   interfaces-config:
     interfaces: ["eth0", "eth1"]
@@ -59,9 +66,8 @@ dhcp4:
   subnets:
     - subnet: 10.5.0.0/22
       option-profile: site-a
+      next-server: 10.5.0.5
       option-data:
-        - name: next-server
-          data: "10.5.0.5"
         - name: tftp-server-name
           data: "10.5.0.5"
       pools:
@@ -95,7 +101,7 @@ dhcp6:
 
   control-sockets:
     - socket-type: unix
-      socket-name: /tmp/kea-dhcp6-ctrl.sock
+      socket-name: /var/run/kea/kea6-ctrl-socket
 
   hooks-libraries:
     - library: libdhcp_ha.so

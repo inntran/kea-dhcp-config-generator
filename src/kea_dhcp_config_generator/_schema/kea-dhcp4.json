@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kea-dhcp-config-generator/_schema/kea-dhcp4.json",
-  "title": "Kea DHCPv4 configuration (partial, 3.2.0)",
-  "description": "Partial JSON Schema covering the subset of Kea DHCPv4 keys emitted by builders/dhcp4.py. Tight types on known keys; additionalProperties:true elsewhere for forward-compatibility. Pinned to Kea 3.2.0.",
+  "title": "Kea DHCPv4 configuration (partial, 3.2.1)",
+  "description": "Partial JSON Schema covering the subset of Kea DHCPv4 keys emitted by builders/dhcp4.py. Tight types on known keys; additionalProperties:true elsewhere for forward-compatibility. Pinned to Kea 3.2.1.",
   "type": "object",
   "required": ["Dhcp4"],
-  "additionalProperties": true,
+  "additionalProperties": false,
   "properties": {
     "Dhcp4": {
       "type": "object",
@@ -14,6 +14,17 @@
         "valid-lifetime": { "type": "integer", "minimum": 0 },
         "renew-timer": { "type": "integer", "minimum": 0 },
         "rebind-timer": { "type": "integer", "minimum": 0 },
+        "next-server": { "type": "string" },
+        "server-hostname": { "type": "string" },
+        "boot-file-name": { "type": "string" },
+        "user-context": { "$ref": "#/$defs/userContextEntry" },
+        "authoritative": { "type": "boolean" },
+        "multi-threading": { "$ref": "#/$defs/multiThreadingEntry" },
+        "compatibility": { "$ref": "#/$defs/compatibilityEntry" },
+        "option-def": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/optionDefinitionEntry" }
+        },
         "option-data": {
           "type": "array",
           "items": { "$ref": "#/$defs/optionDataEntry" }
@@ -40,6 +51,10 @@
         },
         "lease-database": {
           "$ref": "#/$defs/leaseDatabaseEntry"
+        },
+        "loggers": {
+          "type": "array",
+          "items": { "type": "object" }
         }
       }
     }
@@ -63,15 +78,23 @@
       "type": "object",
       "additionalProperties": true,
       "required": ["name"],
+      "not": {
+        "required": ["test", "template-test"]
+      },
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "pattern": "^[^'\\r\\n]+$" },
+        "comment": { "type": "string" },
         "test": { "type": "string" },
         "template-test": { "type": "string" },
         "only-if-required": { "type": "boolean" },
+        "next-server": { "type": "string" },
+        "server-hostname": { "type": "string" },
+        "boot-file-name": { "type": "string" },
         "option-data": {
           "type": "array",
           "items": { "$ref": "#/$defs/optionDataEntry" }
-        }
+        },
+        "user-context": { "type": "object" }
       }
     },
     "subnet4Entry": {
@@ -80,11 +103,20 @@
       "required": ["subnet"],
       "properties": {
         "id": { "type": "integer", "minimum": 1 },
+        "comment": { "type": "string" },
         "subnet": { "type": "string", "minLength": 1 },
+        "interface": { "type": "string" },
+        "allocator": { "type": "string", "enum": ["iterative", "random", "flq"] },
         "valid-lifetime": { "type": "integer", "minimum": 0 },
         "renew-timer": { "type": "integer", "minimum": 0 },
         "rebind-timer": { "type": "integer", "minimum": 0 },
-        "client-class": { "type": "string", "minLength": 1 },
+        "next-server": { "type": "string" },
+        "server-hostname": { "type": "string" },
+        "boot-file-name": { "type": "string" },
+        "client-classes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "interface": { "type": "string" },
         "option-data": {
           "type": "array",
@@ -106,6 +138,8 @@
       "required": ["pool"],
       "properties": {
         "pool": { "type": "string", "minLength": 1 },
+        "pool-id": { "type": "integer", "minimum": 0 },
+        "comment": { "type": "string" },
         "client-classes": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
@@ -126,6 +160,9 @@
         "duid": { "type": "string" },
         "ip-address": { "type": "string", "minLength": 1 },
         "hostname": { "type": "string" },
+        "next-server": { "type": "string" },
+        "server-hostname": { "type": "string" },
+        "boot-file-name": { "type": "string" },
         "option-data": {
           "type": "array",
           "items": { "$ref": "#/$defs/optionDataEntry" }
@@ -151,7 +188,82 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
+        },
+        "authentication": { "$ref": "#/$defs/controlSocketAuthentication" },
+        "trust-anchor": { "type": "string" },
+        "cert-file": { "type": "string" },
+        "key-file": { "type": "string" },
+        "cert-required": { "type": "boolean" }
+      }
+    },
+    "controlSocketAuthentication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["basic"] },
+        "realm": { "type": "string" },
+        "directory": { "type": "string" },
+        "clients": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/controlSocketClient" }
         }
+      }
+    },
+    "controlSocketClient": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["password-file"],
+      "properties": {
+        "user-file": { "type": "string" },
+        "password-file": { "type": "string" }
+      }
+    },
+    "userContextEntry": {
+      "type": "object",
+      "properties": {
+        "kea-dhcp-config-generator": {
+          "type": "object",
+          "required": ["version", "warning"],
+          "properties": {
+            "version": { "type": "string" },
+            "warning": { "type": "string" }
+          }
+        }
+      }
+    },
+    "multiThreadingEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enable-multi-threading"],
+      "properties": {
+        "enable-multi-threading": { "type": "boolean" },
+        "thread-pool-size": { "type": "integer", "minimum": 0 },
+        "packet-queue-size": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "compatibilityEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lenient-option-parsing": { "type": "boolean" },
+        "ignore-rai-link-selection": { "type": "boolean" },
+        "ignore-dhcp-server-identifier": { "type": "boolean" },
+        "exclude-first-last-24": { "type": "boolean" }
+      }
+    },
+    "optionDefinitionEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "code", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "code": { "type": "integer", "minimum": 1, "maximum": 254 },
+        "type": { "type": "string", "minLength": 1 },
+        "space": { "type": "string" },
+        "array": { "type": "boolean" },
+        "record-types": { "type": "string" },
+        "encapsulate": { "type": "string" }
       }
     },
     "hooksLibraryEntry": {

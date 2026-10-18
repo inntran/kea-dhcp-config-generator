@@ -20,6 +20,8 @@ INVALID_FIXTURES = [
     ("missing_catch_all_class", ConfigWarning),
     ("duplicate_reservation_ip", SubnetConfigError),
     ("dangling_class_reference", FingerprintError),
+    ("v4_pool_overlap", SubnetConfigError),
+    ("v6_na_pd_overlap", SubnetConfigError),
 ]
 
 

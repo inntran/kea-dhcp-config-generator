@@ -11,7 +11,7 @@ def test_generate_control_hooks_db(tmp_path: Path):
     result = generate(
         Path("tests/integration/fixtures/input/control-hooks-db.yaml"),
         output_dir=tmp_path,
-        overwrite=True
+        overwrite=True,
     )
 
     # Verify outputs exist

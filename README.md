@@ -3,6 +3,8 @@
 Generate [Kea DHCP](https://kea.readthedocs.io/) server configuration (`Dhcp4` /
 `Dhcp6` JSON) from a small, declarative YAML service definition.
 
+Generated configurations target **Kea 3.2.1**.
+
 Instead of hand-writing verbose Kea JSON — option codes, pool boundary math,
 client-class test expressions — you describe your network in a compact YAML file
 and `kea-confgen` produces the Kea config for you, deterministically and with
@@ -31,9 +33,10 @@ validation.
   `option-data` entries. Options inherit most-specific-wins (host > pool >
   subnet > global).
 - **Client classification by fingerprint.** Reference a named rule (e.g.
-  `iOS_14_17`) on a pool and the tool emits the matching top-level Kea
-  `client-classes` entry with its `test` expression. Unknown names are caught,
-  with "did you mean…" suggestions.
+  `iOS_14_26`) on a pool and the tool emits the matching top-level Kea
+  `client-classes` entry with its `test` expression. Define custom classes or
+  override bundled rules with `client-classes`; unknown names are caught, with
+  "did you mean…" suggestions.
 - **Multi-layer validation.** Structural (types/shape), semantic (overlapping
   subnets, pools out of bounds, duplicate reservations), and output-schema
   checks run before anything is written. All errors are collected and reported
@@ -85,7 +88,7 @@ kea-confgen -c samples/dual-stack.yaml --output out/ --overwrite
 # -> out/kea-dhcp4.conf
 # -> out/kea-dhcp6.conf
 
-# Validate the generated file with Kea itself (Kea 3.x)
+# Validate the generated file with Kea itself (Kea 3.2.1)
 kea-dhcp4 -t out/kea-dhcp4.conf
 ```
 
@@ -129,7 +132,7 @@ DHCPv6 subnets: 0
 Client Classification
 ----------------------------------------
 fingerprint_library_version: 0.1.0
-rules in use: iOS_14_17
+rules in use: iOS_14_26
 subnets with no catch-all pool: none
 
 Host Reservations
@@ -164,15 +167,53 @@ At least one of `dhcp4` / `dhcp6` must be present.
   `option-data`. `domain-name` — a single string.
 - `option-data` — an explicit Kea `option-data` list when you need full control;
   merged by option name over the convenience fields (most-specific wins).
+- DHCPv4-only global fields include `authoritative`, `user-context`,
+  `multi-threading` (`enable-multi-threading`, `thread-pool-size`,
+  `packet-queue-size`), and `compatibility` (`lenient-option-parsing`,
+  `ignore-rai-link-selection`, `ignore-dhcp-server-identifier`,
+  `exclude-first-last-24`). Thread and packet sizes are non-negative integers.
+  With `exclude-first-last-24: true`, explicit pools in a `/24` may include
+  the network and/or broadcast address; other subnet-bound checks still apply.
+- DHCPv4 `option-def` accepts custom options with required `name`, `code`
+  (1–254), and `type`, plus optional `space`, `array`, `record-types`, and
+  `encapsulate`. `loggers` is passed through as a list of Kea logger objects;
+  use protected paths such as `/var/log/kea/dhcp4.log` for file outputs.
+- DHCPv4 `next-server`, `server-hostname`, and `boot-file-name` are header
+  fields, not options. They are supported at global, subnet, and host
+  reservation scope; `next-server` must be an IPv4 address.
 
 ### Control and API Configuration (optional, global or per-protocol)
 
-- `control-sockets` — list of control socket configurations for API access (HTTP/HTTPS/Unix)
+- `control-sockets` — list of control socket configurations for API access
+  (HTTP/HTTPS/Unix). Kea 3.2.1 requires HTTP control channels to use basic
+  authentication or TLS; HTTPS requires TLS files. Do not expose an unsecured
+  HTTP control socket.
 - `hooks-libraries` — list of hook library plugins to load
 - `interfaces-config` — network interfaces to listen on
 - `lease-database` — persistent lease storage configuration (memfile/mysql/postgresql)
 
-All are optional; omit if using defaults or file-only configuration.
+All are optional; omit if using defaults or file-only configuration. Do not
+commit real control API passwords; use a secret store or protected runtime
+configuration instead.
+
+```yaml
+control-sockets:
+  - socket-type: http
+    socket-address: 127.0.0.1
+    socket-port: 8004
+    authentication:
+      type: basic
+      realm: kea-api
+      directory: /etc/kea/secrets
+      clients:
+        # File contains one line "user:password"; keep it out of git, mode 0600.
+        - password-file: kea-api-credentials
+```
+
+Kea 3.2 rejects clear-text `user` and `password` fields. Use `password-file`
+alone (its file contains one `user:password` line) or provide both `user-file`
+and `password-file`. File names resolve under `directory`; keep credential
+files out of git and restrict them to mode `0600`.
 
 ### Subnets
 
@@ -180,6 +221,9 @@ All are optional; omit if using defaults or file-only configuration.
 subnets:
   - subnet: 10.0.10.0/24      # IPv4 CIDR  (IPv6 CIDR under dhcp6)
     id: 10                    # optional; auto-assigned 1,2,3… in YAML order if omitted
+    comment: branch office    # optional Kea comment
+    interface: eth0            # optional subnet interface
+    allocator: flq             # iterative, random, or flq
     client-class: KNOWN       # optional subnet-level class guard
     pools: [ ... ]
     reservations: [ ... ]
@@ -197,7 +241,9 @@ pools:
   - range: auto                       # or "10.0.10.20 - 10.0.10.200"
     skip-start: 10                    # leave the first N usable addresses free
     skip-end: 0
-    client-class: iOS_14_17           # optional fingerprint rule name
+    client-class: iOS_14_26           # optional fingerprint rule name
+    pool-id: 12                       # optional non-negative Kea pool id
+    comment: phones                   # optional Kea comment
     option-data:                      # optional; overrides subnet/global for this pool
       - name: boot-file-name
         data: "bootx64.efi"
@@ -232,7 +278,7 @@ DHCPv6 pools use a `pool-type` discriminator:
 pools:
   - pool-type: na                     # non-temporary address pool
     range: auto                       # or "2001:db8:1::100 - 2001:db8:1::200"
-    client-class: iOS_14_17           # optional
+    client-class: iOS_14_26           # optional
   - pool-type: pd                     # prefix-delegation pool
     prefix: "2001:db8:1::"
     prefix-len: 48
@@ -257,6 +303,31 @@ reservations:
 
 > All user-supplied string fields are restricted to ASCII.
 
+### DHCPv4 client classes
+
+Declare classes under `dhcp4.client-classes`. A class requires an ASCII
+`name` (without apostrophes or newlines); optional fields are `test`,
+`template-test` (mutually exclusive), `comment`, `user-context`, `option-data`,
+`next-server`, `server-hostname`, and `boot-file-name`. Classes may omit an
+expression. A declaration matching a bundled rule inherits that rule's
+expression when neither expression field is supplied; an explicit expression
+replaces the bundled rule. Duplicate names and Kea built-in names cannot be
+declared.
+
+```yaml
+dhcp4:
+  client-classes:
+    - name: PXE_UEFI_ARM64
+      next-server: 10.20.0.6
+      boot-file-name: bootaa64.efi
+    - name: MyDevices
+      test: "option[60].text == 'my-device'"
+```
+
+Template classes used directly as guards match any client with a non-empty
+template expression. To segregate a specific spawned value, use the generated
+`SPAWN_<template>_<value>` class name as the pool or subnet guard.
+
 ## Example: input → output
 
 `samples/office-dhcp4.yaml` (abridged):
@@ -271,7 +342,7 @@ dhcp4:
     - subnet: 10.0.10.0/24
       pools:
         - range: 10.0.10.50 - 10.0.10.99
-          client-class: iOS_14_17
+          client-class: iOS_14_26
         - range: auto
           skip-start: 10
       reservations:
@@ -291,14 +362,14 @@ produces (abridged):
       { "name": "routers", "data": "10.0.0.1" }
     ],
     "client-classes": [
-      { "name": "iOS_14_17", "test": "..." }
+      { "name": "iOS_14_26", "test": "..." }
     ],
     "subnet4": [
       {
         "id": 1,
         "subnet": "10.0.10.0/24",
         "pools": [
-          { "pool": "10.0.10.50 - 10.0.10.99", "client-classes": ["iOS_14_17"] },
+          { "pool": "10.0.10.50 - 10.0.10.99", "client-classes": ["iOS_14_26"] },
           { "pool": "10.0.10.11 - 10.0.10.254" }
         ],
         "reservations": [
@@ -310,7 +381,8 @@ produces (abridged):
 }
 ```
 
-(The real output also carries a `_kea-config-generator` provenance header.)
+(The real output also carries generator provenance in the first `Dhcp4` /
+`Dhcp6` key, `user-context.kea-dhcp-config-generator`.)
 
 ## Sample files
 
@@ -335,7 +407,7 @@ Reference these names in a pool's `client-class`:
 
 `Android_12_14`, `HomeRouter`, `HuaweiAndroid`, `IoT_Generic`, `LocalMAC`,
 `OldAndroid`, `Tesla`, `VivoAndroid`, `WRT`, `Windows_10_11`, `Windows_10_Old`,
-`Windows_7`, `iOS_9_13`, `iOS_14_17`, `macOS`.
+`Windows_7`, `iOS_9_13`, `iOS_14_26`, `macOS`.
 
 ## Use as a Python library
 
@@ -366,6 +438,19 @@ uv sync
 uv run pytest          # run the test suite
 uv run ruff check      # lint
 ```
+
+### Kea runtime checks
+
+The default test suite excludes tests that need Podman. Build the Kea 3.2.1
+image and run the sample configuration checks with:
+
+```bash
+podman build -t localhost/kea-test:3.2 tests/integration/kea
+uv run pytest -m kea
+```
+
+Set `KEA_RUNTIME_REQUIRED=1` to make missing Podman or the image fail rather
+than skip the runtime tests.
 
 ## License
 

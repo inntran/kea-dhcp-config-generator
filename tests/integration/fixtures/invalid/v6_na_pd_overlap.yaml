@@ -1,0 +1,10 @@
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/32"
+      pools:
+        - pool-type: na
+          range: "2001:db8:1::10 - 2001:db8:1::20"
+        - pool-type: pd
+          prefix: "2001:db8:1::"
+          prefix-len: 48
+          delegated-len: 56

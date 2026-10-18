@@ -10,9 +10,9 @@
 #
 # Each PXE class needs its OWN boot-file-name (a UEFI x64 client cannot
 # execute an ARM64 or legacy-BIOS binary) and, in this example, its own
-# next-server/tftp-server-name too (the imaging console runs a separate
-# TFTP root per architecture). That's set via per-pool option-data, which
-# overrides the subnet-level defaults for clients landing in that pool.
+# tftp-server-name too (the imaging console runs a separate TFTP root per
+# architecture). The subnet has a fallback next-server; per-class
+# next-server overrides are set in client classes (see WP2).
 #
 #   kea-confgen -c samples/pxe-multiboot.yaml --overwrite
 
@@ -30,20 +30,23 @@ dhcp4:
   renew-timer: 30m
   rebind-timer: 45m
 
+  client-classes:
+    - name: PXE_UEFI_ARM64
+      next-server: 10.20.0.6
+
   interfaces-config:
     interfaces: ["eth0"]
 
   subnets:
     - subnet: 10.20.0.0/22
       option-profile: pxe-common
+      next-server: 10.20.0.5
       # Fallback next-server/boot-file-name for clients that match none of
       # the arch-specific classes below (belt-and-braces; the catch-all pool
       # itself carries no boot-file-name, so a non-PXE client just ignores
       # these — but a PXE client that somehow lands in the catch-all still
       # gets something bootable instead of nothing).
       option-data:
-        - name: next-server
-          data: "10.20.0.5"
         - name: tftp-server-name
           data: "10.20.0.5"
         - name: boot-file-name
@@ -70,8 +73,7 @@ dhcp4:
         - range: "10.20.0.100 - 10.20.0.119"
           client-class: PXE_UEFI_ARM64
           option-data:
-            - name: next-server
-              data: "10.20.0.6"
+            # Per-class next-server is set by the PXE_UEFI_ARM64 declaration.
             - name: tftp-server-name
               data: "10.20.0.6"
             - name: boot-file-name

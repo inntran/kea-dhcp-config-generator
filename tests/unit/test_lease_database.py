@@ -17,11 +17,7 @@ def test_memfile_database_minimal():
 
 def test_memfile_database_with_persist():
     """Memfile with persist flag."""
-    data = {
-        "type": "memfile",
-        "persist": True,
-        "name": "/var/lib/kea/dhcp4.leases"
-    }
+    data = {"type": "memfile", "persist": True, "name": "/var/lib/kea/dhcp4.leases"}
     model = LeaseDbModel(**data)
     assert model.type == "memfile"
     assert model.persist is True
@@ -36,7 +32,7 @@ def test_mysql_database():
         "user": "kea",
         "password": "secret",
         "host": "localhost",
-        "port": 3306
+        "port": 3306,
     }
     model = LeaseDbModel(**data)
     assert model.type == "mysql"
@@ -52,7 +48,7 @@ def test_postgresql_database():
         "user": "kea",
         "password": "secret",
         "host": "db.example.com",
-        "port": 5432
+        "port": 5432,
     }
     model = LeaseDbModel(**data)
     assert model.type == "postgresql"
@@ -76,11 +72,7 @@ def test_invalid_type():
 
 def test_port_range_validation():
     """Port must be in valid range."""
-    data = {
-        "type": "mysql",
-        "host": "localhost",
-        "port": 99999
-    }
+    data = {"type": "mysql", "host": "localhost", "port": 99999}
     with pytest.raises(ValidationError) as exc:
         LeaseDbModel(**data)
     assert "port" in str(exc.value).lower()
