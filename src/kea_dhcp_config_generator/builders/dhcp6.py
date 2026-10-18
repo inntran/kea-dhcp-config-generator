@@ -150,14 +150,14 @@ def _collect_client_classes(
     """Build the top-level client-classes array for Kea Dhcp6 output.
 
     Scans all pools (NA and PD) in YAML order (subnets top-to-bottom, pools
-    top-to-bottom). For each pool.client_class:
+    top-to-bottom). For each pool's guard classes:
       - Deduplicates by name (first occurrence wins; subsequent skipped)
       - Looks up the name in fingerprint_library
       - If found: emits {"name": ..., "test": ...} or {"name": ..., "template-test": ...}
       - If not found or no library: skips top-level entry
         (bare name still appears in pool's client-classes list — unchanged)
 
-    Returns empty list if fingerprint_library is None or no pools have client_class.
+    Returns empty list if fingerprint_library is None or no pools have guard classes.
     """
     if not fingerprint_library:
         return []
@@ -167,19 +167,19 @@ def _collect_client_classes(
 
     for subnet in dhcp6.subnets:
         for pool in subnet.pools or []:
-            name = pool.client_class
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            rule = fingerprint_library.lookup(name)
-            if rule is None:
-                continue  # custom class: pool still has it; no top-level entry
-            entry: dict = {"name": name}
-            if "test" in rule:
-                entry["test"] = rule["test"]
-            else:
-                entry["template-test"] = rule["template-test"]
-            entries.append(entry)
+            for name in pool.guard_classes:
+                if name in seen:
+                    continue
+                seen.add(name)
+                rule = fingerprint_library.lookup(name)
+                if rule is None:
+                    continue  # custom class: pool still has it; no top-level entry
+                entry: dict = {"name": name}
+                if "test" in rule:
+                    entry["test"] = rule["test"]
+                else:
+                    entry["template-test"] = rule["template-test"]
+                entries.append(entry)
 
     return entries
 
@@ -243,11 +243,12 @@ def _build_na_pool_entry(pool: PoolV6NaModel, subnet_cidr: str) -> dict:
     """Build a single Kea NA pool entry dict.
 
     Pool key order: pool → client-classes (Kea-natural).
-    client-class on a pool maps to "client-classes": [value] (list form, Kea 3.x).
+    Either input guard form maps to Kea's "client-classes" list; a singular
+    "client-class" becomes a one-item list.
     """
     entry: dict = {"pool": _resolve_na_pool_range(pool, subnet_cidr)}
-    if pool.client_class:
-        entry["client-classes"] = [pool.client_class]
+    if pool.guard_classes:
+        entry["client-classes"] = pool.guard_classes
     return entry
 
 
@@ -261,8 +262,8 @@ def _build_pd_pool_entry(pool: PoolV6PdModel) -> dict:
         "prefix-len": pool.prefix_len,
         "delegated-len": pool.delegated_len,
     }
-    if pool.client_class:
-        entry["client-classes"] = [pool.client_class]
+    if pool.guard_classes:
+        entry["client-classes"] = pool.guard_classes
     return entry
 
 

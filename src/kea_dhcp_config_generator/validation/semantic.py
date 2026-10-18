@@ -666,30 +666,45 @@ def _check_unknown_class_names(
     declared_names = declared_names or set()
     errors: list[FingerprintError] = []
     for i, subnet in enumerate(subnets):
-        if subnet.client_class:
+        raw_subnets = raw.get("dhcp4", {}).get("subnets", [])
+        raw_subnet = (
+            raw_subnets[i] if isinstance(raw_subnets, list) and i < len(raw_subnets) else {}
+        )
+        for name, yaml_path, line_loc in _guard_class_references(
+            subnet.guard_classes,
+            raw_subnet,
+            ("dhcp4", "subnets", i),
+            f"dhcp4.subnets[{i}]",
+        ):
             err = _classify_name(
-                subnet.client_class,
+                name,
                 library,
                 declared_names=declared_names,
-                yaml_path=f"dhcp4.subnets[{i}].client-class",
-                line_loc=("dhcp4", "subnets", i, "client-class"),
+                yaml_path=yaml_path,
+                line_loc=line_loc,
                 raw=raw,
             )
             if err is not None:
                 errors.append(err)
         for k, pool in enumerate(subnet.pools):
-            if not pool.client_class:
-                continue
-            err = _classify_name(
-                pool.client_class,
-                library,
-                declared_names=declared_names,
-                yaml_path=f"dhcp4.subnets[{i}].pools[{k}].client-class",
-                line_loc=("dhcp4", "subnets", i, "pools", k, "client-class"),
-                raw=raw,
-            )
-            if err is not None:
-                errors.append(err)
+            raw_pools = raw_subnet.get("pools", []) if isinstance(raw_subnet, dict) else []
+            raw_pool = raw_pools[k] if isinstance(raw_pools, list) and k < len(raw_pools) else {}
+            for name, yaml_path, line_loc in _guard_class_references(
+                pool.guard_classes,
+                raw_pool,
+                ("dhcp4", "subnets", i, "pools", k),
+                f"dhcp4.subnets[{i}].pools[{k}]",
+            ):
+                err = _classify_name(
+                    name,
+                    library,
+                    declared_names=declared_names,
+                    yaml_path=yaml_path,
+                    line_loc=line_loc,
+                    raw=raw,
+                )
+                if err is not None:
+                    errors.append(err)
     return errors
 
 
@@ -707,18 +722,28 @@ def _check_unknown_class_names_v6(
         return []
     errors: list[FingerprintError] = []
     for i, subnet in enumerate(subnets):
+        raw_subnets = raw.get("dhcp6", {}).get("subnets", [])
+        raw_subnet = (
+            raw_subnets[i] if isinstance(raw_subnets, list) and i < len(raw_subnets) else {}
+        )
         for k, pool in enumerate(subnet.pools):
-            if not pool.client_class:
-                continue
-            err = _classify_name(
-                pool.client_class,
-                library,
-                yaml_path=f"dhcp6.subnets[{i}].pools[{k}].client-class",
-                line_loc=("dhcp6", "subnets", i, "pools", k, "client-class"),
-                raw=raw,
-            )
-            if err is not None:
-                errors.append(err)
+            raw_pools = raw_subnet.get("pools", []) if isinstance(raw_subnet, dict) else []
+            raw_pool = raw_pools[k] if isinstance(raw_pools, list) and k < len(raw_pools) else {}
+            for name, yaml_path, line_loc in _guard_class_references(
+                pool.guard_classes,
+                raw_pool,
+                ("dhcp6", "subnets", i, "pools", k),
+                f"dhcp6.subnets[{i}].pools[{k}]",
+            ):
+                err = _classify_name(
+                    name,
+                    library,
+                    yaml_path=yaml_path,
+                    line_loc=line_loc,
+                    raw=raw,
+                )
+                if err is not None:
+                    errors.append(err)
     return errors
 
 
@@ -730,7 +755,7 @@ def _check_no_catch_all_subnets_v6(
     for i, subnet in enumerate(subnets):
         if not subnet.pools:
             continue
-        if any(not pool.client_class for pool in subnet.pools):
+        if any(not pool.guard_classes for pool in subnet.pools):
             continue
         warnings.append(
             ConfigWarning(
@@ -773,6 +798,31 @@ def _classify_name(
         line=_extract_line(raw, line_loc),
         suggestion=suggestion,
     )
+
+
+def _guard_class_references(
+    guard_classes: list[str],
+    raw_entry: object,
+    line_loc: tuple,
+    yaml_path: str,
+) -> list[tuple[str, str, tuple]]:
+    """Pair every guard name with a path matching the input spelling.
+
+    Models also accept the snake_case field names (populate_by_name), so both
+    spellings are recognized; a list is always validated name by name.
+    """
+    if not guard_classes:
+        return []
+    raw_keys = raw_entry if isinstance(raw_entry, dict) else {}
+    list_key = next((key for key in ("client-classes", "client_classes") if key in raw_keys), None)
+    if list_key is None and len(guard_classes) == 1:
+        single_key = "client_class" if "client_class" in raw_keys else "client-class"
+        return [(guard_classes[0], f"{yaml_path}.{single_key}", (*line_loc, single_key))]
+    list_key = list_key or "client-classes"
+    return [
+        (name, f"{yaml_path}.{list_key}[{index}]", (*line_loc, list_key, index))
+        for index, name in enumerate(guard_classes)
+    ]
 
 
 def _check_user_class_declarations(
@@ -830,7 +880,7 @@ def _check_no_catch_all_subnets(
     for i, subnet in enumerate(subnets):
         if not subnet.pools:
             continue
-        if any(not pool.client_class for pool in subnet.pools):
+        if any(not pool.guard_classes for pool in subnet.pools):
             continue
         warnings.append(
             ConfigWarning(

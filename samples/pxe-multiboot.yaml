@@ -39,7 +39,7 @@ dhcp4:
 
   subnets:
     - subnet: 10.20.0.0/22
-      option-profile: pxe-common
+      option_profile: pxe-common
       next-server: 10.20.0.5
       # Fallback next-server/boot-file-name for clients that match none of
       # the arch-specific classes below (belt-and-braces; the catch-all pool

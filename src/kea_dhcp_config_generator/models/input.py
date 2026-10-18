@@ -125,6 +125,20 @@ def _format_yaml_path(loc: tuple) -> str:
     return ".".join(parts)
 
 
+def _normalize_error_loc(loc: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Remove Pydantic's discriminated-union tag from DHCPv6 pool error paths."""
+    return tuple(
+        key
+        for index, key in enumerate(loc)
+        if not (
+            key in ("na", "pd")
+            and index >= 2
+            and isinstance(loc[index - 1], int)
+            and loc[index - 2] == "pools"
+        )
+    )
+
+
 def _extract_line(raw: CommentedMap, loc: tuple) -> int | None:
     """Walk a CommentedMap using a Pydantic error loc and return the 1-indexed YAML line.
 
@@ -175,7 +189,7 @@ def _extract_line(raw: CommentedMap, loc: tuple) -> int | None:
 class OptionProfileModel(BaseModel):
     """Reusable named option set referenced by subnets (FR2)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     valid_lifetime: int | None = Field(None, alias="valid-lifetime")
     preferred_lifetime: int | None = Field(None, alias="preferred-lifetime")
@@ -235,7 +249,7 @@ class ControlSocketClientModel(BaseModel):
 class ControlSocketAuthenticationModel(BaseModel):
     """Basic authentication configuration for HTTP control sockets."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     type: Literal["basic"]
     realm: AsciiStr | None = None
@@ -246,7 +260,7 @@ class ControlSocketAuthenticationModel(BaseModel):
 class ControlSocketModel(BaseModel):
     """Control socket configuration for API access (Kea 3.2.1+)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     socket_type: Literal["unix", "http", "https"] = Field(..., alias="socket-type")
     socket_name: AsciiStr | None = Field(None, alias="socket-name")
@@ -314,6 +328,19 @@ def _to_plain(v: Any) -> Any:
 _PASSTHROUGH_FIELDS = frozenset({"option_data", "parameters", "user_context", "loggers"})
 
 
+def _validate_class_guard(
+    client_class: str | None,
+    client_classes: list[str] | None,
+) -> None:
+    if client_class is not None and client_classes is not None:
+        raise ValueError("'client-class' and 'client-classes' are mutually exclusive")
+    if client_classes is not None:
+        if not client_classes:
+            raise ValueError("'client-classes' must not be empty")
+        if len(client_classes) != len(set(client_classes)):
+            raise ValueError("'client-classes' must not contain duplicate names")
+
+
 class PlainPassthroughModel(BaseModel):
     @field_validator("*", mode="before")
     @classmethod
@@ -326,7 +353,7 @@ class PlainPassthroughModel(BaseModel):
 class HooksLibraryModel(PlainPassthroughModel):
     """Hook library configuration (Kea 3.2.0+)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     library: AsciiStr = Field(...)
     parameters: dict[str, Any] | None = Field(None)
@@ -411,7 +438,7 @@ class OptionDefinitionV4Model(BaseModel):
 class InterfacesConfigModel(BaseModel):
     """Network interfaces configuration (Kea 3.2.0+)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     interfaces: list[AsciiStr] = Field(...)
     dhcp_socket_type: Literal["udp", "raw"] | None = Field(None, alias="dhcp-socket-type")
@@ -426,7 +453,7 @@ class InterfacesConfigModel(BaseModel):
 class LeaseDbModel(BaseModel):
     """Lease database configuration (Kea 3.2.0+)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     type: Literal["memfile", "mysql", "postgresql"] = Field(...)
     persist: bool | None = Field(None)
@@ -452,7 +479,7 @@ class PoolV4Model(PlainPassthroughModel):
     the same subnet already consumed, so the user never computes octets.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     range: AsciiStr | None = None  # "auto" or "x.x.x.x - x.x.x.x"
     block_size: int | None = Field(None, alias="block-size", ge=1, le=32)
@@ -460,9 +487,15 @@ class PoolV4Model(PlainPassthroughModel):
     skip_start: int = Field(0, alias="skip-start")
     skip_end: int = Field(0, alias="skip-end")
     client_class: AsciiStr | None = Field(None, alias="client-class")
+    client_classes: list[AsciiStr] | None = Field(None, alias="client-classes")
     pool_id: StrictInt | None = Field(None, alias="pool-id", ge=0)
     comment: AsciiStr | None = None
     option_data: list[dict[str, Any]] = Field(default_factory=list, alias="option-data")
+
+    @model_validator(mode="after")
+    def validate_client_class_guard(self) -> PoolV4Model:
+        _validate_class_guard(self.client_class, self.client_classes)
+        return self
 
     @model_validator(mode="after")
     def validate_range_or_block(self) -> PoolV4Model:
@@ -475,6 +508,12 @@ class PoolV4Model(PlainPassthroughModel):
         if has_block and (self.block_size is None or self.block_count is None):
             raise ValueError("'block-size' and 'block-count' must be set together")
         return self
+
+    @property
+    def guard_classes(self) -> list[str]:
+        if self.client_class is not None:
+            return [self.client_class]
+        return list(self.client_classes or [])
 
 
 # ---------------------------------------------------------------------------
@@ -489,11 +528,23 @@ class PoolV6NaModel(BaseModel):
     ``range`` semantics ("auto" or "<start> - <end>") for IPv6 addresses.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     pool_type: Literal["na"] = Field(alias="pool-type")
     range: AsciiStr  # "auto" or "<start> - <end>"
     client_class: AsciiStr | None = Field(None, alias="client-class")
+    client_classes: list[AsciiStr] | None = Field(None, alias="client-classes")
+
+    @model_validator(mode="after")
+    def validate_client_class_guard(self) -> PoolV6NaModel:
+        _validate_class_guard(self.client_class, self.client_classes)
+        return self
+
+    @property
+    def guard_classes(self) -> list[str]:
+        if self.client_class is not None:
+            return [self.client_class]
+        return list(self.client_classes or [])
 
 
 class PoolV6PdModel(BaseModel):
@@ -503,13 +554,25 @@ class PoolV6PdModel(BaseModel):
     ``prefix``/``prefix-len`` and the ``delegated-len`` handed to clients.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     pool_type: Literal["pd"] = Field(alias="pool-type")
     prefix: AsciiStr
     prefix_len: int = Field(alias="prefix-len")
     delegated_len: int = Field(alias="delegated-len")
     client_class: AsciiStr | None = Field(None, alias="client-class")
+    client_classes: list[AsciiStr] | None = Field(None, alias="client-classes")
+
+    @model_validator(mode="after")
+    def validate_client_class_guard(self) -> PoolV6PdModel:
+        _validate_class_guard(self.client_class, self.client_classes)
+        return self
+
+    @property
+    def guard_classes(self) -> list[str]:
+        if self.client_class is not None:
+            return [self.client_class]
+        return list(self.client_classes or [])
 
 
 PoolV6Model = Annotated[
@@ -526,7 +589,7 @@ PoolV6Model = Annotated[
 class HostReservationV4Model(PlainPassthroughModel):
     """MAC-based host reservation for DHCPv4 (FR11)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     hw_address: AsciiStr = Field(alias="hw-address")
     ip_address: AsciiStr = Field(alias="ip-address")
@@ -540,7 +603,7 @@ class HostReservationV4Model(PlainPassthroughModel):
 class HostReservationV6Model(PlainPassthroughModel):
     """DUID-based host reservation for DHCPv6 (FR17)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     duid: AsciiStr
     ip_address: AsciiStr | None = Field(None, alias="ip-address")
@@ -556,7 +619,7 @@ class HostReservationV6Model(PlainPassthroughModel):
 class SubnetV4Model(PlainPassthroughModel):
     """DHCPv4 subnet with pools and reservations (FR6–FR13)."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     subnet: AsciiStr  # CIDR: "10.0.1.0/24"
     id: int | None = Field(None, ge=1)  # auto-assigned by builder if absent (FR13)
@@ -577,7 +640,19 @@ class SubnetV4Model(PlainPassthroughModel):
     ntp_servers: list[AsciiStr] = Field(default_factory=list, alias="ntp-servers")
     routers: list[AsciiStr] = Field(default_factory=list)
     client_class: AsciiStr | None = Field(None, alias="client-class")
+    client_classes: list[AsciiStr] | None = Field(None, alias="client-classes")
     option_data: list[dict[str, Any]] = Field(default_factory=list, alias="option-data")
+
+    @model_validator(mode="after")
+    def validate_client_class_guard(self) -> SubnetV4Model:
+        _validate_class_guard(self.client_class, self.client_classes)
+        return self
+
+    @property
+    def guard_classes(self) -> list[str]:
+        if self.client_class is not None:
+            return [self.client_class]
+        return list(self.client_classes or [])
 
     @field_validator("valid_lifetime", "renew_timer", "rebind_timer", mode="before")
     @classmethod
@@ -596,7 +671,7 @@ class SubnetV6Model(PlainPassthroughModel):
     and semantic validation can call ``.network_address``/``.subnets()`` directly.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     subnet: IPv6Network  # IPv6 CIDR: "2001:db8::/48"
     id: int | None = Field(None, ge=1)
@@ -655,7 +730,7 @@ class SubnetV6Model(PlainPassthroughModel):
 class Dhcp4Config(PlainPassthroughModel):
     """Global DHCPv4 configuration section."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     user_context: dict[str, Any] | None = Field(None, alias="user-context")
     valid_lifetime: int | None = Field(None, alias="valid-lifetime")
@@ -692,7 +767,7 @@ class Dhcp4Config(PlainPassthroughModel):
 class Dhcp6Config(PlainPassthroughModel):
     """Global DHCPv6 configuration section."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     valid_lifetime: int | None = Field(None, alias="valid-lifetime")
     preferred_lifetime: int | None = Field(None, alias="preferred-lifetime")
@@ -728,7 +803,7 @@ class GlobalConfig(BaseModel):
     Tool-invented top-level keys use snake_case (no alias needed).
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     dhcp4: Dhcp4Config | None = None
     dhcp6: Dhcp6Config | None = None
@@ -772,7 +847,7 @@ def parse(raw: CommentedMap) -> GlobalConfig:
     except ValidationError as exc:
         errors: list[ConfigError] = []
         for error in exc.errors():
-            loc = error["loc"]
+            loc = _normalize_error_loc(error["loc"])
             yaml_path = _format_yaml_path(loc)
             line = _extract_line(raw, loc)
             msg = error["msg"]

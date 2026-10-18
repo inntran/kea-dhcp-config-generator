@@ -277,6 +277,20 @@ dhcp6:
     assert "macOS" in report
 
 
+def test_classification_includes_all_pool_and_subnet_guard_names():
+    config = _parse_config("""
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      client-classes: [KNOWN, HomeRouter]
+      pools:
+        - range: "10.0.1.10 - 10.0.1.50"
+          client-classes: [Android_12_14, macOS]
+""")
+    report = generate_report(config)
+    assert "rules in use: Android_12_14, HomeRouter, KNOWN, macOS" in report
+
+
 def test_classification_no_rules():
     """Classification shows 'none' when no rules in use."""
     config = _parse_config("""

@@ -291,7 +291,10 @@ dhcp6:
 
 ### Client classification
 
-A pool or subnet's `client-class` may reference a built-in Kea class, a rule
+A pool or subnet may use `client-class` for one class or `client-classes` for a
+non-empty list of distinct class names; the two keys are mutually exclusive.
+Kea list semantics are OR: the pool or subnet admits clients that match at
+least one listed class. A name may reference a built-in Kea class, a rule
 shipped in `src/kea_dhcp_config_generator/fingerprints/rules/`, or a class
 declared in `dhcp4.client-classes`. Rules from `filters.yaml` are always emitted
 first in file order when a fingerprint library is supplied and cannot be
@@ -304,6 +307,12 @@ it. `test` and `template-test` are mutually exclusive. A class can also set
 `comment`, `user-context`, `option-data`, `next-server`, `server-hostname`,
 and `boot-file-name`. Duplicate user class names and declarations colliding
 with built-in names are errors.
+
+For example, a pool or IPv4 subnet can select either class:
+
+```yaml
+client-classes: [iOS_14_26, HomeRouter]
+```
 
 Template classes used directly as guards match every client with a non-empty
 template expression. For segregation by a particular expanded value, use a
@@ -323,12 +332,16 @@ errors, with a fuzzy suggestion when a close rule exists. Kea built-ins such as
 `ALL`, `KNOWN`, `UNKNOWN`, `DROP`, and `SKIP_DDNS`, plus the supported built-in
 prefix families, are accepted without a generated rule definition.
 
-When a subnet mixes restricted pools with one unrestricted pool, the DHCPv4
-builder creates a `CatchAll_<subnet-id>` class so the unrestricted pool excludes
-clients matching the restricted classes. If every pool is restricted, the
-validator warns that unmatched clients receive no address; `--strict` promotes
-that warning to an error. A subnet with no pools, such as a reservation-only
-subnet, does not trigger the warning.
+When a subnet mixes guarded pools with an unguarded pool, the DHCPv4 builder
+creates a `CatchAll_<subnet-id>` class so the unguarded pool excludes clients
+matching any class referenced by any guarded pool. For a list-guarded pool,
+each listed class is included in this exclusion test, and the pool's original
+`client-classes` list is preserved. Subnet-level selectors do not contribute to
+the pool catch-all test. DHCPv6 does not synthesize a catch-all. If every pool
+is guarded (whether by `client-class` or `client-classes`), the validator warns
+that clients matching none of the classes receive no address; `--strict`
+promotes that warning to an error. A subnet with no pools, such as a
+reservation-only subnet, does not trigger the warning.
 
 ### Service integration settings
 

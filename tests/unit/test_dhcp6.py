@@ -9,6 +9,8 @@ Tests cover the acceptance criteria:
     AC #7 — auto-assigned subnet IDs from 1 (independent of DHCPv4)
 """
 
+import json
+
 import pytest
 
 from kea_dhcp_config_generator.builders.dhcp6 import build
@@ -305,6 +307,88 @@ def test_pool_client_class_list_form_and_top_level_entry():
     assert dhcp6["subnet6"][0]["pools"][0]["client-classes"] == ["iOS_17"]
     names = [c["name"] for c in dhcp6["client-classes"]]
     assert "iOS_17" in names
+
+
+@pytest.mark.parametrize(
+    "pool",
+    [
+        {
+            "pool-type": "na",
+            "range": "2001:db8:1::100 - 2001:db8:1::200",
+            "client-class": "iOS_17",
+        },
+        {
+            "pool-type": "pd",
+            "prefix": "2001:db8:100::",
+            "prefix-len": 56,
+            "delegated-len": 64,
+            "client-class": "iOS_17",
+        },
+    ],
+)
+def test_client_class_and_single_item_list_have_identical_output(pool):
+    plural_pool = {key: value for key, value in pool.items() if key != "client-class"}
+    plural_pool["client-classes"] = [pool["client-class"]]
+    singular = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "2001:db8:1::/64",
+                    "pools": [pool],
+                }
+            ]
+        }
+    )
+    plural = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "2001:db8:1::/64",
+                    "pools": [plural_pool],
+                }
+            ]
+        }
+    )
+    assert json.dumps(build(singular)) == json.dumps(build(plural))
+
+
+def test_multi_class_na_and_pd_pools_emit_all_guards_and_library_rules():
+    config = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "2001:db8:1::/64",
+                    "pools": [
+                        {
+                            "pool-type": "na",
+                            "range": "2001:db8:1::100 - 2001:db8:1::1ff",
+                            "client-classes": ["iOS_14_26", "HomeRouter"],
+                        },
+                        {
+                            "pool-type": "pd",
+                            "prefix": "2001:db8:100::",
+                            "prefix-len": 56,
+                            "delegated-len": 64,
+                            "client-classes": ["Android_12_14", "macOS"],
+                        },
+                    ],
+                }
+            ],
+        }
+    )
+    library = DHCPFingerprint()
+    dhcp6 = build(config, fingerprint_library=library)["Dhcp6"]
+
+    pools = dhcp6["subnet6"][0]["pools"]
+    pd_pools = dhcp6["subnet6"][0]["pd-pools"]
+    assert pools[0]["client-classes"] == ["iOS_14_26", "HomeRouter"]
+    assert pd_pools[0]["client-classes"] == ["Android_12_14", "macOS"]
+    assert {entry["name"] for entry in dhcp6["client-classes"]} == {
+        "iOS_14_26",
+        "HomeRouter",
+        "Android_12_14",
+        "macOS",
+    }
 
 
 # ---------------------------------------------------------------------------

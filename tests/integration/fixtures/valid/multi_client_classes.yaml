@@ -1,0 +1,21 @@
+fingerprint_library_version: "0.1.0"
+dhcp4:
+  subnets:
+    - subnet: 192.0.2.0/24
+      client-classes: [iOS_14_26, HomeRouter]
+      pools:
+        - range: "192.0.2.10 - 192.0.2.50"
+          client-classes: [iOS_14_26, HomeRouter]
+        - range: "192.0.2.60 - 192.0.2.100"
+dhcp6:
+  subnets:
+    - subnet: "2001:db8:42::/64"
+      pools:
+        - pool-type: na
+          range: "2001:db8:42::10 - 2001:db8:42::ff"
+          client-classes: [iOS_14_26, HomeRouter]
+        - pool-type: pd
+          prefix: "2001:db8:1000::"
+          prefix-len: 56
+          delegated-len: 64
+          client-classes: [Android_12_14, macOS]

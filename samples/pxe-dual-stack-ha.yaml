@@ -65,7 +65,7 @@ dhcp4:
 
   subnets:
     - subnet: 10.5.0.0/22
-      option-profile: site-a
+      option_profile: site-a
       next-server: 10.5.0.5
       option-data:
         - name: tftp-server-name

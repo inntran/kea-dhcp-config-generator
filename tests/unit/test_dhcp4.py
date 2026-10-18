@@ -577,6 +577,54 @@ def test_pool_client_class_emitted_as_list():
     assert pool["client-classes"] == ["Windows_11"]
 
 
+def test_client_class_and_single_item_list_have_identical_pool_output():
+    singular = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [{"range": "auto", "client-class": "Windows_11"}],
+                }
+            ]
+        }
+    )
+    plural = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [{"range": "auto", "client-classes": ["Windows_11"]}],
+                }
+            ]
+        }
+    )
+    assert json.dumps(build(singular)) == json.dumps(build(plural))
+
+
+def test_client_class_and_single_item_list_have_identical_subnet_output():
+    singular = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "client-class": "KNOWN",
+                }
+            ]
+        }
+    )
+    plural = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "client-classes": ["KNOWN"],
+                }
+            ]
+        }
+    )
+    assert json.dumps(build(singular)) == json.dumps(build(plural))
+
+
 def test_pool_client_class_singular_key_never_emitted():
     """AC #6: deprecated singular 'client-class' key is never emitted on pools."""
     config = _cfg(
@@ -639,6 +687,72 @@ def test_multiple_pools_mixed_client_class(fp_lib):
     assert pools[0]["client-classes"] == ["Windows_10_11"]
     # The formerly-unguarded pool is now guarded by the synthesized CatchAll class.
     assert pools[1]["client-classes"] == ["CatchAll_1"]
+
+
+def test_multi_class_pool_preserves_or_guard_and_catchall_exclusions(fp_lib):
+    config = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [
+                        {
+                            "range": "10.0.1.10 - 10.0.1.100",
+                            "client-classes": ["iOS_14_26", "HomeRouter"],
+                        },
+                        {"range": "10.0.1.101 - 10.0.1.200"},
+                    ],
+                }
+            ]
+        }
+    )
+
+    dhcp4 = build(config, fingerprint_library=fp_lib)["Dhcp4"]
+    classes = {entry["name"]: entry for entry in dhcp4["client-classes"]}
+    pools = dhcp4["subnet4"][0]["pools"]
+    assert pools[0]["client-classes"] == ["iOS_14_26", "HomeRouter"]
+    assert classes["iOS_14_26"]["test"]
+    assert classes["HomeRouter"]["test"]
+    assert classes["CatchAll_1"]["test"] == ("not member('iOS_14_26') and not member('HomeRouter')")
+    assert pools[1]["client-classes"] == ["CatchAll_1"]
+
+
+def test_subnet_selector_list_emits_referenced_library_rules(fp_lib):
+    config = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "client-classes": ["iOS_14_26", "HomeRouter"],
+                }
+            ]
+        }
+    )
+
+    dhcp4 = build(config, fingerprint_library=fp_lib)["Dhcp4"]
+    assert dhcp4["subnet4"][0]["client-classes"] == ["iOS_14_26", "HomeRouter"]
+    assert {"iOS_14_26", "HomeRouter"} <= {entry["name"] for entry in dhcp4["client-classes"]}
+
+
+def test_list_guarded_pool_without_unguarded_pool_is_not_rewritten():
+    config = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [
+                        {
+                            "range": "10.0.1.10 - 10.0.1.100",
+                            "client-classes": ["iOS_14_26", "HomeRouter"],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    pool = build(config)["Dhcp4"]["subnet4"][0]["pools"][0]
+    assert pool["client-classes"] == ["iOS_14_26", "HomeRouter"]
 
 
 # ---------------------------------------------------------------------------
@@ -1751,6 +1865,27 @@ def test_catchall_reserved_name_conflict_is_rejected():
                     "pools": [
                         # subnet id 1 → reserved name CatchAll_1; user collides.
                         {"range": "10.0.1.10 - 10.0.1.50", "client-class": "CatchAll_1"},
+                        {"range": "10.0.1.60 - 10.0.1.200"},
+                    ],
+                }
+            ]
+        }
+    )
+    with pytest.raises(KeaConfigError, match="reserved"):
+        build(config)
+
+
+def test_catchall_reserved_name_in_class_list_is_rejected():
+    config = _cfg(
+        {
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [
+                        {
+                            "range": "10.0.1.10 - 10.0.1.50",
+                            "client-classes": ["iOS_14_26", "CatchAll_1"],
+                        },
                         {"range": "10.0.1.60 - 10.0.1.200"},
                     ],
                 }

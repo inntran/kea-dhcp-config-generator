@@ -38,7 +38,7 @@ dhcp4:
     # --- VLAN 10: corporate laptops/desktops, split Windows vs macOS ---
     - subnet: 10.1.10.0/24
       id: 10
-      option-profile: corp-default
+      option_profile: corp-default
       routers: ["10.1.10.1"]
       pools:
         - range: "10.1.10.20 - 10.1.10.120"
@@ -60,7 +60,7 @@ dhcp4:
     # --- VLAN 20: BYOD / mobile, split iOS vs Android generations ---
     - subnet: 10.1.20.0/24
       id: 20
-      option-profile: corp-default
+      option_profile: corp-default
       routers: ["10.1.20.1"]
       valid-lifetime: 2h  # mobile leases churn faster than desktops
       pools:
@@ -96,7 +96,7 @@ dhcp4:
     # and the LocalMAC filter for randomized-MAC IoT devices. ---
     - subnet: 10.1.90.0/23
       id: 90
-      option-profile: iot-restricted
+      option_profile: iot-restricted
       routers: ["10.1.90.1"]
       pools:
         - range: "10.1.90.10 - 10.1.90.199"

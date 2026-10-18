@@ -230,22 +230,21 @@ def _classification(config: GlobalConfig) -> list[str]:
 
 
 def _collect_rules_in_use(config: GlobalConfig) -> set[str]:
-    """Collect distinct named rules referenced across all v4+v6 pools."""
+    """Collect distinct named rules referenced by subnet selectors and v4+v6 pools."""
     rules = set()
 
     # DHCPv4 pools
     if config.dhcp4:
         for subnet in config.dhcp4.subnets:
+            rules.update(subnet.guard_classes)
             for pool in subnet.pools:
-                if pool.client_class:
-                    rules.add(pool.client_class)
+                rules.update(pool.guard_classes)
 
     # DHCPv6 pools
     if config.dhcp6:
         for subnet in config.dhcp6.subnets:
             for pool in subnet.pools:
-                if pool.client_class:
-                    rules.add(pool.client_class)
+                rules.update(pool.guard_classes)
 
     return rules
 
@@ -257,13 +256,13 @@ def _find_no_catchall_subnets(config: GlobalConfig) -> set[str]:
     # DHCPv4
     if config.dhcp4:
         for subnet in config.dhcp4.subnets:
-            if subnet.pools and all(pool.client_class for pool in subnet.pools):
+            if subnet.pools and all(pool.guard_classes for pool in subnet.pools):
                 no_catchall.add(subnet.subnet)
 
     # DHCPv6
     if config.dhcp6:
         for subnet in config.dhcp6.subnets:
-            if subnet.pools and all(pool.client_class for pool in subnet.pools):
+            if subnet.pools and all(pool.guard_classes for pool in subnet.pools):
                 no_catchall.add(str(subnet.subnet))
 
     return no_catchall

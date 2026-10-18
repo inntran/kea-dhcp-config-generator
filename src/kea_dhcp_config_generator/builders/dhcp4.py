@@ -274,7 +274,10 @@ def _referenced_class_names_in_order(dhcp4: Dhcp4Config) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
     for subnet in dhcp4.subnets:
-        referenced = [subnet.client_class, *(pool.client_class for pool in subnet.pools)]
+        referenced = [
+            *subnet.guard_classes,
+            *(name for pool in subnet.pools for name in pool.guard_classes),
+        ]
         for name in referenced:
             if name and name not in seen:
                 names.append(name)
@@ -340,8 +343,8 @@ def _build_pool_entry(
 
     Pool key order: pool → pool-id → comment → client-classes → option-data (Kea-natural, matches
     the bundled schema's poolEntry property order).
-    client-class on a pool maps to "client-classes": [value] (list form, Kea 3.x).
-    The deprecated singular "client-class" field is never emitted on pools.
+    Either input guard form maps to Kea's "client-classes" list; a singular
+    "client-class" becomes a one-item list. The singular key is never emitted.
 
     Returns (entry, next_cursor) — see _resolve_pool_range for cursor semantics.
     """
@@ -351,8 +354,8 @@ def _build_pool_entry(
         entry["pool-id"] = pool.pool_id
     if pool.comment is not None:
         entry["comment"] = pool.comment
-    if pool.client_class:
-        entry["client-classes"] = [pool.client_class]
+    if pool.guard_classes:
+        entry["client-classes"] = pool.guard_classes
     option_data = merge_option_data([], pool.option_data)
     if option_data:
         entry["option-data"] = option_data
@@ -393,10 +396,10 @@ def _subnet_used_pool_classes(subnet: SubnetV4Model) -> list[str]:
     seen: set[str] = set()
     used: list[str] = []
     for pool in subnet.pools or []:
-        name = pool.client_class
-        if name and name not in seen:
-            seen.add(name)
-            used.append(name)
+        for name in pool.guard_classes:
+            if name not in seen:
+                seen.add(name)
+                used.append(name)
     return used
 
 
@@ -446,11 +449,9 @@ def _referenced_class_names(dhcp4: Dhcp4Config) -> set[str]:
     """
     names: set[str] = set()
     for subnet in dhcp4.subnets:
-        if subnet.client_class:
-            names.add(subnet.client_class)
+        names.update(subnet.guard_classes)
         for pool in subnet.pools or []:
-            if pool.client_class:
-                names.add(pool.client_class)
+            names.update(pool.guard_classes)
     return names
 
 
@@ -541,7 +542,7 @@ def _build_subnet4(
         # have at least one guarded pool AND at least one unguarded pool. The
         # unguarded pool(s) then get guarded by the synthesized CatchAll class.
         used_classes = _subnet_used_pool_classes(subnet)
-        has_unguarded_pool = any(not pool.client_class for pool in (subnet.pools or []))
+        has_unguarded_pool = any(not pool.guard_classes for pool in (subnet.pools or []))
         catchall_name: str | None = None
         if used_classes and has_unguarded_pool:
             catchall_name = _catchall_name(assigned_id, referenced_class_names)
@@ -585,13 +586,10 @@ def _build_subnet4(
         if subnet.boot_file_name is not None:
             subnet_dict["boot-file-name"] = subnet.boot_file_name
 
-        # Subnet-level client-class selector. Kea 3.0 renamed the singular
-        # "client-class" string to the list-form "client-classes"; the singular
-        # form is deprecated (BaseNetworkParser::getClientClassesElem logs
-        # DHCPSRV_CLIENT_CLASS_DEPRECATED and rejects setting both), so we emit
-        # the list form only — consistent with pools and host reservations.
-        if subnet.client_class:
-            subnet_dict["client-classes"] = [subnet.client_class]
+        # Kea accepts only the list-form "client-classes" key; a singular input
+        # guard becomes a one-item list, consistent with pool output.
+        if subnet.guard_classes:
+            subnet_dict["client-classes"] = subnet.guard_classes
 
         # Subnet-specific option-data; option profiles contribute the base.
         subnet_option_data = _scope_option_data(subnet)
@@ -611,7 +609,7 @@ def _build_subnet4(
             cursor: ipaddress.IPv4Address | None = None
             for pool in subnet.pools:
                 entry, cursor = _build_pool_entry(pool, subnet.subnet, cursor)
-                if catchall_name is not None and not pool.client_class:
+                if catchall_name is not None and not pool.guard_classes:
                     # Insert before option-data (if present) to preserve
                     # Kea-natural order: pool → pool-id → comment → client-classes
                     # → option-data.

@@ -207,6 +207,118 @@ dhcp4:
     assert duration_error.line >= 1
 
 
+@pytest.mark.parametrize(
+    ("yaml_text", "expected_path"),
+    [
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 192.0.2.0/24
+      pools:
+        - range: 192.0.2.10 - 192.0.2.20
+          client-clas: typo
+""",
+            "dhcp4.subnets[0].pools[0].client-clas",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 192.0.2.0/24
+      client-clas: typo
+""",
+            "dhcp4.subnets[0].client-clas",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 192.0.2.0/24
+      reservations:
+        - hw-address: aa:bb:cc:dd:ee:ff
+          ip-address: 192.0.2.10
+          host-name: typo
+""",
+            "dhcp4.subnets[0].reservations[0].host-name",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: na
+          range: auto
+          client-clas: typo
+""",
+            "dhcp6.subnets[0].pools[0].client-clas",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: pd
+          prefix: "2001:db8:100::"
+          prefix-len: 56
+          delegated-len: 64
+          client-clas: typo
+""",
+            "dhcp6.subnets[0].pools[0].client-clas",
+        ),
+        (
+            """
+dhcp4:
+  subnets: []
+unknown-key: typo
+""",
+            "unknown-key",
+        ),
+    ],
+)
+def test_unknown_input_key_reports_yaml_path_and_line(yaml_text, expected_path):
+    with pytest.raises(ExceptionGroup) as exc_info:
+        parse(_load(yaml_text))
+
+    error = next(
+        (error for error in exc_info.value.exceptions if error.yaml_path == expected_path),
+        None,
+    )
+    assert isinstance(error, ConfigError)
+    assert "Extra inputs are not permitted" in error.message
+    assert error.line is not None
+
+
+def test_dhcp6_pd_pool_type_error_path_has_line_without_union_tag():
+    raw = _load("""
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: pd
+          prefix: "2001:db8:100::"
+          prefix-len: invalid
+          delegated-len: 64
+""")
+
+    with pytest.raises(ExceptionGroup) as exc_info:
+        parse(raw)
+
+    error = next(
+        (
+            error
+            for error in exc_info.value.exceptions
+            if error.yaml_path.endswith(".pools[0].prefix-len")
+        ),
+        None,
+    )
+    assert isinstance(error, ConfigError)
+    assert ".pd." not in error.yaml_path
+    assert error.line is not None
+
+
 # ---------------------------------------------------------------------------
 # AC5: hyphenated keys → snake_case Python attributes
 # ---------------------------------------------------------------------------
@@ -246,6 +358,179 @@ dhcp4:
     config = parse(raw)
     pool = config.dhcp4.subnets[0].pools[0]
     assert pool.client_class == "Windows_11"
+
+
+def test_client_classes_list_maps_to_guard_classes():
+    raw = _load("""
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      pools:
+        - range: auto
+          client-classes: [Windows_11, macOS]
+""")
+    pool = parse(raw).dhcp4.subnets[0].pools[0]
+    assert pool.client_classes == ["Windows_11", "macOS"]
+    assert pool.guard_classes == ["Windows_11", "macOS"]
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected_path"),
+    [
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      client-class: KNOWN
+      client-classes: [UNKNOWN]
+""",
+            "dhcp4.subnets[0]",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      client-classes: []
+""",
+            "dhcp4.subnets[0]",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      client-classes: [KNOWN, KNOWN]
+""",
+            "dhcp4.subnets[0]",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      pools:
+        - range: auto
+          client-class: KNOWN
+          client-classes: [UNKNOWN]
+""",
+            "dhcp4.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      pools:
+        - range: auto
+          client-classes: []
+""",
+            "dhcp4.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp4:
+  subnets:
+    - subnet: 10.0.1.0/24
+      pools:
+        - range: auto
+          client-classes: [KNOWN, KNOWN]
+""",
+            "dhcp4.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: na
+          range: auto
+          client-class: KNOWN
+          client-classes: [UNKNOWN]
+""",
+            "dhcp6.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: na
+          range: auto
+          client-classes: []
+""",
+            "dhcp6.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: na
+          range: auto
+          client-classes: [KNOWN, KNOWN]
+""",
+            "dhcp6.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: pd
+          prefix: "2001:db8:100::"
+          prefix-len: 56
+          delegated-len: 64
+          client-class: KNOWN
+          client-classes: [UNKNOWN]
+""",
+            "dhcp6.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: pd
+          prefix: "2001:db8:100::"
+          prefix-len: 56
+          delegated-len: 64
+          client-classes: []
+""",
+            "dhcp6.subnets[0].pools[0]",
+        ),
+        (
+            """
+dhcp6:
+  subnets:
+    - subnet: "2001:db8::/64"
+      pools:
+        - pool-type: pd
+          prefix: "2001:db8:100::"
+          prefix-len: 56
+          delegated-len: 64
+          client-classes: [KNOWN, KNOWN]
+""",
+            "dhcp6.subnets[0].pools[0]",
+        ),
+    ],
+)
+def test_client_class_fields_are_exclusive_nonempty_and_unique(yaml_text, expected_path):
+    with pytest.raises(ExceptionGroup) as exc_info:
+        parse(_load(yaml_text))
+
+    error = next(
+        (error for error in exc_info.value.exceptions if error.yaml_path == expected_path),
+        None,
+    )
+    assert isinstance(error, ConfigError)
+    assert error.line is not None
 
 
 def test_hyphenated_hw_address_maps_to_snake_case():

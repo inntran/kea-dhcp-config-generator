@@ -227,6 +227,7 @@ subnets:
     interface: eth0            # optional subnet interface
     allocator: flq             # iterative, random, or flq
     client-class: KNOWN       # optional subnet-level class guard
+    # Or use client-classes: [KNOWN, HomeRouter]
     pools: [ ... ]
     reservations: [ ... ]
 ```
@@ -244,6 +245,7 @@ pools:
     skip-start: 10                    # leave the first N usable addresses free
     skip-end: 0
     client-class: iOS_14_26           # optional fingerprint rule name
+    # Or use client-classes: [iOS_14_26, HomeRouter]
     pool-id: 12                       # optional non-negative Kea pool id
     comment: phones                   # optional Kea comment
     option-data:                      # optional; overrides subnet/global for this pool
@@ -280,12 +282,24 @@ DHCPv6 pools use a `pool-type` discriminator:
 pools:
   - pool-type: na                     # non-temporary address pool
     range: auto                       # or "2001:db8:1::100 - 2001:db8:1::200"
-    client-class: iOS_14_26           # optional
+    client-classes: [iOS_14_26, HomeRouter] # optional; matches either class
   - pool-type: pd                     # prefix-delegation pool
     prefix: "2001:db8:1::"
     prefix-len: 48
     delegated-len: 64
+    client-classes: [HomeRouter, macOS]
 ```
+
+Use either `client-class` with one name or `client-classes` with a non-empty,
+duplicate-free list, never both. Kea treats a list as an OR: a guarded pool or
+subnet admits clients matching at least one listed class. On DHCPv4, when a
+subnet has both guarded and unguarded pools, the generated `CatchAll_<id>` class
+excludes clients matching any class used by any guarded pool. A list-guarded
+pool remains guarded as-is; it is not converted to the generated catch-all.
+Subnet selectors do not contribute to that pool catch-all test. If every pool
+is guarded (including list-guarded pools), validation warns that clients
+matching none of their classes receive no address. DHCPv6 does not synthesize
+a `CatchAll` class.
 
 ### Reservations
 
@@ -407,7 +421,7 @@ kea-confgen -c samples/dual-stack.yaml --overwrite
 
 ## Available fingerprint rules
 
-Reference these names in a pool's `client-class`:
+Reference these names in a pool or subnet's `client-class` or `client-classes`:
 
 `Android_12_14`, `CiscoAP`, `HomeRouter`, `HuaweiAndroid`, `IoT_Generic`,
 `InvalidMAC`, `LocalMAC`, `OldAndroid`, `RealMAC`, `Tesla`, `VivoAndroid`,

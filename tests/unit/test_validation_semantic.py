@@ -445,6 +445,53 @@ def test_unknown_class_no_close_match_yields_error_with_no_suggestion(tmp_path):
     assert '"zZqXX_no_match_here"' in err.message
 
 
+def test_unknown_class_in_list_reports_indexed_path_and_line(tmp_path):
+    yaml_text = (
+        "dhcp4:\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        "        - range: auto\n"
+        "          client-classes: [HomeRouter, zZqXX_no_match_here]\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 1
+    assert errors[0].yaml_path == "dhcp4.subnets[0].pools[0].client-classes[1]"
+    assert errors[0].line == 6
+
+
+def test_unknown_class_in_snake_case_list_is_validated(tmp_path):
+    """The snake_case field name (populate_by_name) must not skip list members."""
+    yaml_text = (
+        "dhcp4:\n"
+        "  subnets:\n"
+        "    - subnet: 10.0.1.0/24\n"
+        "      pools:\n"
+        "        - range: auto\n"
+        "          client_classes: [HomeRouter, zZqXX_no_match_here]\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 1
+    assert errors[0].yaml_path == "dhcp4.subnets[0].pools[0].client_classes[1]"
+    assert errors[0].line == 6
+
+
+def test_unknown_dhcp6_class_in_list_reports_indexed_path_and_line(tmp_path):
+    yaml_text = (
+        "dhcp6:\n"
+        "  subnets:\n"
+        '    - subnet: "2001:db8::/64"\n'
+        "      pools:\n"
+        "        - pool-type: na\n"
+        "          range: auto\n"
+        "          client-classes: [HomeRouter, zZqXX_no_match_here]\n"
+    )
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 1
+    assert errors[0].yaml_path == "dhcp6.subnets[0].pools[0].client-classes[1]"
+    assert errors[0].line == 7
+
+
 def test_unknown_class_with_close_match_yields_did_you_mean(tmp_path):
     # Verify our canonical rule actually exists.
     lib = DHCPFingerprint()
@@ -520,6 +567,47 @@ def test_user_classes_and_declared_spawned_classes_are_valid_references(tmp_path
     )
     errors, _ = _run_class(tmp_path, yaml_text)
     assert errors == []
+
+
+@pytest.mark.parametrize(
+    ("stack", "pools", "singular_pools", "expected_path"),
+    [
+        (
+            "dhcp4",
+            "        - range: auto\n          client-classes: [iOS_14_26, HomeRouter]\n",
+            "        - range: auto\n          client-class: iOS_14_26\n",
+            "dhcp4.subnets[0]",
+        ),
+        (
+            "dhcp6",
+            "        - pool-type: na\n"
+            "          range: auto\n"
+            "          client-classes: [iOS_14_26, HomeRouter]\n",
+            "        - pool-type: na\n          range: auto\n          client-class: iOS_14_26\n",
+            "dhcp6.subnets[0]",
+        ),
+    ],
+)
+def test_list_guarded_pool_without_unguarded_pool_warns_like_singular(
+    tmp_path, stack, pools, singular_pools, expected_path
+):
+    if stack == "dhcp4":
+        subnet = f"  subnets:\n    - subnet: 10.0.1.0/24\n      pools:\n{pools}"
+        singular_subnet = f"  subnets:\n    - subnet: 10.0.1.0/24\n      pools:\n{singular_pools}"
+    else:
+        subnet = f'  subnets:\n    - subnet: "2001:db8::/64"\n      pools:\n{pools}'
+        singular_subnet = (
+            f'  subnets:\n    - subnet: "2001:db8::/64"\n      pools:\n{singular_pools}'
+        )
+    yaml_text = f"{stack}:\n{subnet}"
+    singular_yaml_text = f"{stack}:\n{singular_subnet}"
+    errors, warnings = _run_class(tmp_path, yaml_text)
+    _, singular_warnings = _run_class(tmp_path, singular_yaml_text)
+    assert errors == []
+    assert len(warnings) == 1
+    assert warnings == singular_warnings
+    assert warnings[0].yaml_path == expected_path
+    assert warnings[0].message.endswith("every pool is restricted by client-class")
 
 
 def test_undeclared_spawned_class_reference_is_unknown(tmp_path):

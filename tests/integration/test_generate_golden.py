@@ -25,6 +25,7 @@ VALID_FIXTURES = [
     "host_reservations",
     "option_inheritance",
     "template_classes",
+    "multi_client_classes",
 ]
 
 
