@@ -18,6 +18,8 @@ from ruamel.yaml import YAML
 
 from kea_dhcp_config_generator.validation.errors import ConfigWarning
 
+FILTERS_FILE_NAME = "filters.yaml"
+
 
 class DHCPFingerprint:
     """Catalog of named DHCP fingerprint rules for Kea client classification.
@@ -29,6 +31,7 @@ class DHCPFingerprint:
 
     def __init__(self, pinned_version: str | None = None) -> None:
         self._rules: dict[str, dict[str, Any]] = {}
+        self._filter_names: list[str] = []
         self.warnings: list[ConfigWarning] = []
         self._load_rules()
         if pinned_version is not None:
@@ -44,6 +47,8 @@ class DHCPFingerprint:
             if rules:
                 for rule in rules:
                     self._rules[rule["name"]] = rule
+                    if rule_file.name == FILTERS_FILE_NAME:
+                        self._filter_names.append(rule["name"])
 
     def lookup(self, name: str) -> dict[str, Any] | None:
         """Look up a rule by name.
@@ -55,6 +60,10 @@ class DHCPFingerprint:
     def names(self) -> list[str]:
         """Return rule names in load order."""
         return list(self._rules)
+
+    def filter_names(self) -> list[str]:
+        """Return names from filters.yaml in file order."""
+        return list(self._filter_names)
 
     def version(self) -> str:
         """Return the installed package version (used as fingerprint library version)."""

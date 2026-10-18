@@ -1408,7 +1408,7 @@ def test_deduplication_across_subnets(fp_lib):
 
 
 def test_class_order_first_occurrence_yaml_order(fp_lib):
-    """AC #5: classes appear in first-occurrence YAML order (iOS before Windows)."""
+    """Filters precede referenced rules, which retain first-occurrence YAML order."""
     config = _cfg(
         {
             "subnets": [
@@ -1419,7 +1419,54 @@ def test_class_order_first_occurrence_yaml_order(fp_lib):
     )
     result = build(config, fingerprint_library=fp_lib)
     names = [e["name"] for e in result["Dhcp4"]["client-classes"]]
+    assert names[: len(fp_lib.filter_names())] == fp_lib.filter_names()
     assert names.index("iOS_14_26") < names.index("Windows_10_11")
+
+
+def test_filters_emitted_without_references_or_subnets(fp_lib):
+    result = build(_cfg({"subnets": []}), fingerprint_library=fp_lib)
+    classes = result["Dhcp4"]["client-classes"]
+    assert [entry["name"] for entry in classes] == fp_lib.filter_names()
+    assert all(
+        entry == _library_entry(fp_lib, name)
+        for entry, name in zip(classes, fp_lib.filter_names(), strict=True)
+    )
+
+
+def _library_entry(fp_lib, name: str) -> dict:
+    rule = fp_lib.lookup(name)
+    assert rule is not None
+    expression_key = "test" if "test" in rule else "template-test"
+    return {"name": name, expression_key: rule[expression_key]}
+
+
+def test_filters_precede_references_user_classes_and_catchall(fp_lib):
+    config = _cfg(
+        {
+            "client-classes": [{"name": "UserClass", "test": "option[60].text"}],
+            "subnets": [
+                {
+                    "subnet": "10.0.1.0/24",
+                    "pools": [
+                        _pool_with_class("LocalMAC"),
+                        _pool_with_class("iOS_14_26"),
+                        {"range": "10.0.1.60 - 10.0.1.200"},
+                    ],
+                }
+            ],
+        }
+    )
+    classes = build(config, fingerprint_library=fp_lib)["Dhcp4"]["client-classes"]
+    names = [entry["name"] for entry in classes]
+    expected_filters = fp_lib.filter_names()
+    assert names[: len(expected_filters)] == expected_filters
+    assert names[len(expected_filters) :] == [
+        "iOS_14_26",
+        "UserClass",
+        "CatchAll_1",
+    ]
+    assert names.count("LocalMAC") == 1
+    assert classes[-1]["name"] == "CatchAll_1"
 
 
 def test_subnet_client_class_emitted_as_top_level_entry(fp_lib):
@@ -1432,7 +1479,9 @@ def test_subnet_client_class_emitted_as_top_level_entry(fp_lib):
         }
     )
     result = build(config, fingerprint_library=fp_lib)
-    assert result["Dhcp4"]["client-classes"][0]["name"] == "Windows_10_11"
+    names = [entry["name"] for entry in result["Dhcp4"]["client-classes"]]
+    assert names[: len(fp_lib.filter_names())] == fp_lib.filter_names()
+    assert "Windows_10_11" in names
     # Subnet selector uses the Kea 3.0 list form, not the deprecated singular key.
     subnet = result["Dhcp4"]["subnet4"][0]
     assert subnet["client-classes"] == ["Windows_10_11"]
@@ -1454,11 +1503,11 @@ def test_subnet_client_class_precedes_later_pool_class(fp_lib):
     )
     result = build(config, fingerprint_library=fp_lib)
     names = [e["name"] for e in result["Dhcp4"]["client-classes"]]
-    assert names == ["Windows_10_11", "iOS_14_26"]
+    assert names == [*fp_lib.filter_names(), "Windows_10_11", "iOS_14_26"]
 
 
 def test_custom_subnet_client_class_does_not_emit_top_level_entry(fp_lib):
-    """Custom subnet selector stays inline only; no top-level client-classes entry."""
+    """Custom subnet selector stays inline; bundled filters remain top-level."""
     config = _cfg(
         {
             "subnets": [
@@ -1467,8 +1516,7 @@ def test_custom_subnet_client_class_does_not_emit_top_level_entry(fp_lib):
         }
     )
     result = build(config, fingerprint_library=fp_lib)
-    # No top-level client-classes array (the custom name resolves to no rule)...
-    assert "client-classes" not in result["Dhcp4"]
+    assert [entry["name"] for entry in result["Dhcp4"]["client-classes"]] == fp_lib.filter_names()
     # ...but the subnet still carries the selector, in Kea 3.0 list form.
     subnet = result["Dhcp4"]["subnet4"][0]
     assert subnet["client-classes"] == ["MyCustomClass"]
@@ -1792,15 +1840,21 @@ def test_custom_class_absent_from_library_no_top_level_entry(fp_lib):
     config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("MyCustomClass")])]})
     result = build(config, fingerprint_library=fp_lib)
     dhcp4 = result["Dhcp4"]
-    assert "client-classes" not in dhcp4
+    assert [entry["name"] for entry in dhcp4["client-classes"]] == fp_lib.filter_names()
     pool_entry = dhcp4["subnet4"][0]["pools"][0]
     assert pool_entry["client-classes"] == ["MyCustomClass"]
 
 
 def test_no_client_classes_key_when_no_pool_has_client_class(fp_lib):
-    """AC #8: no pool with client-class → no client-classes key in Dhcp4."""
+    """AC #8: no referenced classes are added beyond the always-included filters."""
     config = _cfg({"subnets": [_minimal_subnet(pools=[{"range": "10.0.1.10 - 10.0.1.200"}])]})
     result = build(config, fingerprint_library=fp_lib)
+    assert [entry["name"] for entry in result["Dhcp4"]["client-classes"]] == fp_lib.filter_names()
+
+
+def test_no_filters_emitted_without_fingerprint_library():
+    config = _cfg({"subnets": [_minimal_subnet(pools=[_pool_with_class("LocalMAC")])]})
+    result = build(config)
     assert "client-classes" not in result["Dhcp4"]
 
 
@@ -2263,6 +2317,7 @@ def test_class_overrides_inherit_or_replace_library_expressions(fp_lib):
     )
     classes = build(config, fingerprint_library=fp_lib)["Dhcp4"]["client-classes"]
     assert [entry["name"] for entry in classes] == [
+        *fp_lib.filter_names(),
         "Android_12_14",
         "macOS",
         "Windows_10_11",

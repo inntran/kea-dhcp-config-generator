@@ -553,6 +553,33 @@ def test_duplicate_and_builtin_user_classes_are_collected(tmp_path):
     assert any("built-in" in error.message for error in errors)
 
 
+@pytest.mark.parametrize("name", ["LocalMAC", "RealMAC_PRL"])
+def test_filter_rule_declarations_are_rejected(tmp_path, name):
+    yaml_text = f"dhcp4:\n  client-classes:\n    - name: {name}\n"
+    errors, _ = _run_class(tmp_path, yaml_text)
+    assert len(errors) == 1
+    error = errors[0]
+    assert error.message == (
+        f'user-defined client-class "{name}" redeclares an always-included filter rule'
+    )
+    assert error.yaml_path == "dhcp4.client-classes[0].name"
+    assert error.line == 3
+    assert error.suggestion == (
+        "remove this declaration; rules from filters.yaml are emitted automatically"
+    )
+
+
+def test_non_filter_bundled_rule_declaration_is_allowed(tmp_path):
+    library = DHCPFingerprint()
+    assert library.lookup("PXE_UEFI_ARM64") is not None
+    errors, _ = _run_class(
+        tmp_path,
+        "dhcp4:\n  client-classes:\n    - name: PXE_UEFI_ARM64\n",
+        library=library,
+    )
+    assert errors == []
+
+
 def test_unknown_reference_suggests_declared_user_class(tmp_path):
     yaml_text = (
         "dhcp4:\n"

@@ -43,8 +43,8 @@ def build(config: GlobalConfig, fingerprint_library: DHCPFingerprint | None = No
     Args:
         config: Fully validated GlobalConfig (from models.input.parse()).
         fingerprint_library: Optional DHCPFingerprint instance. When provided,
-            referenced library rules are resolved to top-level Kea client-classes
-            entries alongside user-declared classes.
+            filters.yaml rules are emitted first, followed by referenced
+            library-only rules and user-declared classes.
             Never instantiated internally — always passed as a dependency.
 
     Returns:
@@ -203,22 +203,31 @@ def _collect_client_classes(
 ) -> list[dict]:
     """Build the top-level client-classes array for Kea Dhcp4 output.
 
-    Referenced library-only rules come first in reference order. User-defined
-    classes then follow in YAML order; a declaration without an expression
-    inherits its matching library expression.
+    filters.yaml rules come first in file order. Referenced library-only rules
+    follow in first-reference order, then user-defined classes in YAML order; a
+    declaration without an expression inherits its matching library expression.
     """
     entries: list[dict] = []
+    emitted_names: set[str] = set()
     user_classes = dhcp4.client_classes
     user_names = {client_class.name for client_class in user_classes}
     if fingerprint_library is not None:
+        for name in fingerprint_library.filter_names():
+            rule = fingerprint_library.lookup(name)
+            if rule is not None:
+                entry = _library_class_entry(name, rule)
+                if entry is not None:
+                    entries.append(entry)
+                    emitted_names.add(name)
         for name in _referenced_class_names_in_order(dhcp4):
-            if name in user_names:
+            if name in user_names or name in emitted_names:
                 continue
             rule = fingerprint_library.lookup(name)
             if rule is not None:
                 entry = _library_class_entry(name, rule)
                 if entry is not None:
                     entries.append(entry)
+                    emitted_names.add(name)
 
     for client_class in user_classes:
         rule = (

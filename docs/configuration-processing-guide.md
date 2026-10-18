@@ -293,9 +293,11 @@ dhcp6:
 
 A pool or subnet's `client-class` may reference a built-in Kea class, a rule
 shipped in `src/kea_dhcp_config_generator/fingerprints/rules/`, or a class
-declared in `dhcp4.client-classes`. Library-only rules referenced by the
-configuration are deduplicated in first-reference order, followed by all
-user-declared classes in YAML order and any generated catch-all classes.
+declared in `dhcp4.client-classes`. Rules from `filters.yaml` are always emitted
+first in file order when a fingerprint library is supplied and cannot be
+redeclared under `dhcp4.client-classes`. Referenced library-only rules are
+deduplicated in first-reference order, followed by user-declared classes in
+YAML order and any generated catch-all classes.
 Declarations may override a bundled class: if no `test` or `template-test` is
 given, the library expression is inherited; an explicit expression replaces
 it. `test` and `template-test` are mutually exclusive. A class can also set

@@ -35,8 +35,9 @@ validation.
 - **Client classification by fingerprint.** Reference a named rule (e.g.
   `iOS_14_26`) on a pool and the tool emits the matching top-level Kea
   `client-classes` entry with its `test` expression. Define custom classes or
-  override bundled rules with `client-classes`; unknown names are caught, with
-  "did you mean…" suggestions.
+  override bundled rules with `client-classes`; the always-included filter
+  rules cannot be redeclared. Unknown names are caught, with "did you mean…"
+  suggestions.
 - **Multi-layer validation.** Structural (types/shape), semantic (overlapping
   subnets, pools out of bounds, duplicate reservations), and output-schema
   checks run before anything is written. All errors are collected and reported
@@ -312,7 +313,9 @@ Declare classes under `dhcp4.client-classes`. A class requires an ASCII
 `next-server`, `server-hostname`, and `boot-file-name`. Classes may omit an
 expression. A declaration matching a bundled rule inherits that rule's
 expression when neither expression field is supplied; an explicit expression
-replaces the bundled rule. Duplicate names and Kea built-in names cannot be
+replaces the bundled rule. The `filters.yaml` rules are always emitted first in
+the DHCPv4 top-level `client-classes` when a fingerprint library is supplied
+and cannot be declared here. Duplicate names and Kea built-in names cannot be
 declared.
 
 ```yaml
@@ -407,8 +410,19 @@ kea-confgen -c samples/dual-stack.yaml --overwrite
 Reference these names in a pool's `client-class`:
 
 `Android_12_14`, `CiscoAP`, `HomeRouter`, `HuaweiAndroid`, `IoT_Generic`,
-`LocalMAC`, `OldAndroid`, `Tesla`, `VivoAndroid`, `WRT`, `Windows_10_11`,
+`InvalidMAC`, `LocalMAC`, `LocalMAC_PRL`, `OldAndroid`, `RealMAC`,
+`RealMAC_PRL`, `Tesla`, `VivoAndroid`, `WRT`, `Windows_10_11`,
 `Windows_10_Old`, `Windows_7`, `iOS_9_13`, `iOS_14_26`, `macOS`.
+
+The five `filters.yaml` rules (`LocalMAC`, `RealMAC`, `InvalidMAC`,
+`LocalMAC_PRL`, and `RealMAC_PRL`) are always emitted first in the DHCPv4
+top-level `client-classes` when a fingerprint library is supplied; do not
+declare them under `dhcp4.client-classes`. The PRL template classes are emitted
+automatically, allowing Kea to spawn `SPAWN_LocalMAC_PRL_<hex>` /
+`SPAWN_RealMAC_PRL_<hex>` classes (`<hex>` is the full option 55 value). To
+guard a pool on one spawned class, declare that `SPAWN_` name too. `RealMAC`,
+`InvalidMAC`, and the `_PRL` rules only match clients whose option 61 is type
+`0x01` (Ethernet MAC); `LocalMAC` does not check the type.
 
 ## Use as a Python library
 

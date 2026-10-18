@@ -645,7 +645,7 @@ def validate_classification(
     warnings: list[ConfigWarning] = []
     if config.dhcp4 is not None:
         subnets = config.dhcp4.subnets
-        errors.extend(_check_user_class_declarations(config.dhcp4.client_classes, raw))
+        errors.extend(_check_user_class_declarations(config.dhcp4.client_classes, raw, library))
         declared_names = {client_class.name for client_class in config.dhcp4.client_classes}
         errors.extend(_check_unknown_class_names(subnets, raw, library, declared_names))
         warnings.extend(_check_no_catch_all_subnets(subnets, raw))
@@ -775,13 +775,31 @@ def _classify_name(
     )
 
 
-def _check_user_class_declarations(client_classes, raw: CommentedMap) -> list[FingerprintError]:
+def _check_user_class_declarations(
+    client_classes,
+    raw: CommentedMap,
+    library: DHCPFingerprint | None = None,
+) -> list[FingerprintError]:
     errors: list[FingerprintError] = []
     seen: set[str] = set()
     for index, client_class in enumerate(client_classes):
         name = client_class.name
         path = f"dhcp4.client-classes[{index}].name"
         line_loc = ("dhcp4", "client-classes", index, "name")
+        if library is not None and name in library.filter_names():
+            errors.append(
+                FingerprintError(
+                    message=(
+                        f'user-defined client-class "{name}" redeclares an '
+                        "always-included filter rule"
+                    ),
+                    yaml_path=path,
+                    line=_extract_line(raw, line_loc),
+                    suggestion=(
+                        "remove this declaration; rules from filters.yaml are emitted automatically"
+                    ),
+                )
+            )
         if _is_builtin_class(name):
             errors.append(
                 FingerprintError(

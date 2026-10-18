@@ -1,5 +1,7 @@
 """Unit tests for fingerprints/__init__.py — DHCPFingerprint catalog."""
 
+import re
+
 import pytest
 
 from kea_dhcp_config_generator.fingerprints import DHCPFingerprint
@@ -19,6 +21,15 @@ def test_instantiation_loads_at_least_ten_rules(lib):
 def test_names_returns_all_rule_names_in_load_order(lib):
     assert lib.names() == list(lib._rules)
     assert "Windows_10_11" in lib.names()
+
+
+def test_filter_names_returns_file_ordered_names_that_resolve(lib):
+    expected = ["LocalMAC", "RealMAC", "InvalidMAC", "LocalMAC_PRL", "RealMAC_PRL"]
+    names = lib.filter_names()
+    assert names == expected
+    assert all(lib.lookup(name) is not None for name in names)
+    names.clear()
+    assert lib.filter_names() == expected
 
 
 def test_lookup_existing_rule_returns_dict(lib):
@@ -76,6 +87,88 @@ def test_cisco_ap_rule_has_expected_test_expression(lib):
     rule = lib.lookup("CiscoAP")
     assert rule is not None
     assert rule["test"] == "substring(option[60].text, 0, 8) == 'Cisco AP'"
+
+
+@pytest.mark.parametrize(
+    ("name", "expression_key", "expression"),
+    [
+        (
+            "RealMAC",
+            "test",
+            "substring(option[61].hex, 0, 1) == 0x01 and "
+            "(substring(hexstring(option[61].hex, ''), 3, 1) == '0' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '4' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '8' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'c')",
+        ),
+        (
+            "InvalidMAC",
+            "test",
+            "substring(option[61].hex, 0, 1) == 0x01 and "
+            "(substring(hexstring(option[61].hex, ''), 3, 1) == '1' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '3' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '5' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '7' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '9' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'b' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'd' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'f')",
+        ),
+        (
+            "LocalMAC_PRL",
+            "template-test",
+            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
+            "(substring(hexstring(option[61].hex, ''), 3, 1) == '2' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '6' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), "
+            "hexstring(option[55].hex, ''), '')",
+        ),
+        (
+            "RealMAC_PRL",
+            "template-test",
+            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
+            "(substring(hexstring(option[61].hex, ''), 3, 1) == '0' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '4' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == '8' or "
+            "substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), "
+            "hexstring(option[55].hex, ''), '')",
+        ),
+    ],
+)
+def test_mac_rule_lookup_returns_exact_expression(lib, name, expression_key, expression):
+    rule = lib.lookup(name)
+    assert rule is not None
+    assert rule[expression_key] == expression
+
+
+def test_mac_prl_templates_stay_in_sync_with_base_rules(lib):
+    assert lib.lookup("LocalMAC_PRL")["template-test"] == (
+        f"ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
+        f"({lib.lookup('LocalMAC')['test']}), "
+        "hexstring(option[55].hex, ''), '')"
+    )
+    assert lib.lookup("RealMAC_PRL")["template-test"] == (
+        f"ifelse({lib.lookup('RealMAC')['test']}, hexstring(option[55].hex, ''), '')"
+    )
+
+
+def test_mac_rule_bit_partitions_are_disjoint_and_complete(lib):
+    digits = {
+        name: set(re.findall(r"== '([0-9a-f])'", lib.lookup(name)["test"]))
+        for name in ("LocalMAC", "RealMAC", "InvalidMAC")
+    }
+    assert digits["LocalMAC"].isdisjoint(digits["RealMAC"])
+    assert digits["LocalMAC"].isdisjoint(digits["InvalidMAC"])
+    assert digits["RealMAC"].isdisjoint(digits["InvalidMAC"])
+    assert digits["LocalMAC"] | digits["RealMAC"] | digits["InvalidMAC"] == set("0123456789abcdef")
+
+
+@pytest.mark.parametrize("name", ["RealMAC", "InvalidMAC"])
+def test_mac_unicast_rules_require_type_one_client_identifier(lib, name):
+    rule = lib.lookup(name)
+    assert rule is not None
+    assert rule["test"].startswith("substring(option[61].hex, 0, 1) == 0x01 and (")
 
 
 def test_lookup_nonexistent_returns_none(lib):

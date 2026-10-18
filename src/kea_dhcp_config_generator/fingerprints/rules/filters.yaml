@@ -4,3 +4,31 @@
   kea_version_max: null
   source: "Detects locally administered MAC addresses via the LA bit in option 61 (Client Identifier)"
   validated_against: "3.2.1"
+
+- name: RealMAC
+  test: "substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '0' or substring(hexstring(option[61].hex, ''), 3, 1) == '4' or substring(hexstring(option[61].hex, ''), 3, 1) == '8' or substring(hexstring(option[61].hex, ''), 3, 1) == 'c')"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Detects universally administered unicast MAC addresses in a type-1 option 61 (Client Identifier)"
+  validated_against: "3.2.1"
+
+- name: InvalidMAC
+  test: "substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '1' or substring(hexstring(option[61].hex, ''), 3, 1) == '3' or substring(hexstring(option[61].hex, ''), 3, 1) == '5' or substring(hexstring(option[61].hex, ''), 3, 1) == '7' or substring(hexstring(option[61].hex, ''), 3, 1) == '9' or substring(hexstring(option[61].hex, ''), 3, 1) == 'b' or substring(hexstring(option[61].hex, ''), 3, 1) == 'd' or substring(hexstring(option[61].hex, ''), 3, 1) == 'f')"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Detects MAC addresses with the multicast (I/G) bit set in a type-1 option 61 (Client Identifier)"
+  validated_against: "3.2.1"
+
+- name: LocalMAC_PRL
+  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '2' or substring(hexstring(option[61].hex, ''), 3, 1) == '6' or substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), hexstring(option[55].hex, ''), '')"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Spawns a class per full Parameter Request List (option 55) for locally administered MAC clients with a type-1 option 61"
+  validated_against: "3.2.1"
+
+- name: RealMAC_PRL
+  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '0' or substring(hexstring(option[61].hex, ''), 3, 1) == '4' or substring(hexstring(option[61].hex, ''), 3, 1) == '8' or substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), hexstring(option[55].hex, ''), '')"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Spawns a class per full Parameter Request List (option 55) for universally administered MAC clients with a type-1 option 61"
+  validated_against: "3.2.1"

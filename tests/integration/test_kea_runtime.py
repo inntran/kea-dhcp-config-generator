@@ -126,8 +126,10 @@ def test_samples_pass_kea_config_check(
 def test_name_only_overrides_for_all_fingerprint_rules_pass_kea_config_check(
     tmp_path: Path, kea_runtime_available: None
 ) -> None:
-    """Kea validates the full bundled library through name-only user overrides."""
-    names = list(DHCPFingerprint()._rules)
+    """Kea validates bundled rules through overrides and automatic filter emission."""
+    library = DHCPFingerprint()
+    filter_names = set(library.filter_names())
+    names = [name for name in library.names() if name not in filter_names]
     declarations = "\n".join(f"    - name: {name}" for name in names)
     source = tmp_path / "all-rule-overrides.yaml"
     source.write_text(
