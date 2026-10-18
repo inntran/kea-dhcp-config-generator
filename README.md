@@ -423,10 +423,10 @@ kea-confgen -c samples/dual-stack.yaml --overwrite
 
 Reference these names in a pool or subnet's `client-class` or `client-classes`:
 
-`Android_12_14`, `CiscoAP`, `HomeRouter`, `HuaweiAndroid`, `IoT_Generic`,
-`InvalidMAC`, `LocalMAC`, `OldAndroid`, `RealMAC`, `Tesla`, `VivoAndroid`,
-`WRT`, `Windows_10_11`, `Windows_10_Old`, `Windows_7`, `iOS_9_13`,
-`iOS_14_26`, `macOS`.
+`Android_12_14`, `CiscoAP`, `Fedora`, `HomeRouter`, `HuaweiAndroid`,
+`IoT_Generic`, `InvalidMAC`, `LocalMAC`, `OldAndroid`, `RealMAC`, `Tesla`,
+`VivoAndroid`, `WRT`, `Windows_10_11`, `Windows_10_Old`, `Windows_7`,
+`iOS_9_13`, `iOS_14_26`, `macOS`.
 
 The three `filters.yaml` rules (`LocalMAC`, `RealMAC`, and `InvalidMAC`) are
 always emitted first in the DHCPv4 top-level `client-classes` when a fingerprint

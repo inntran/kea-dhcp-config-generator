@@ -326,6 +326,10 @@ def test_test_conditions_rules_render_golden_test_strings(lib):
         "option[55].hex == 0x017903060f6c7277fc or "
         "option[55].hex == 0x017903060f7277fc"
     )
+    assert lib.lookup("Fedora")["test"] == (
+        "option[55].hex == 0x0102060c0f1a1c79032128292a77f9fc116c"
+    )
+    assert "Fedora" not in lib.filter_names()
     assert lib.lookup("HomeRouter")["test"] == (
         "option[55].hex == 0x0103060f2b2c2e2f2179f9 or "
         "option[55].hex == 0x0103060f2179f9 or "

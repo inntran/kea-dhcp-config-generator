@@ -1,0 +1,10 @@
+- name: Fedora
+  # test_conditions: is rendered to a one-line Kea test; see README "Authoring fingerprint rules"
+  test_conditions:
+    expression: option[55].hex
+    equals_any_of:
+      - "0x0102060c0f1a1c79032128292a77f9fc116c"  # Fedora 45 NetworkManager
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "DHCP PRL patterns from Fedora NetworkManager clients"
+  validated_against: "3.2.1"
