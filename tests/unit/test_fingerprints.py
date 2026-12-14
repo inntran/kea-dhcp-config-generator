@@ -89,52 +89,6 @@ def test_cisco_ap_rule_has_expected_test_expression(lib):
     assert rule["test"] == "substring(option[60].text, 0, 8) == 'Cisco AP'"
 
 
-@pytest.mark.parametrize(
-    ("name", "expression_key", "expression"),
-    [
-        (
-            "LocalMAC",
-            "template-test",
-            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
-            "(substring(hexstring(option[61].hex, ''), 3, 1) == '2' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '6' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), "
-            "concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', "
-            "'none', hexstring(option[55].hex, ''))), '')",
-        ),
-        (
-            "RealMAC",
-            "template-test",
-            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and "
-            "(substring(hexstring(option[61].hex, ''), 3, 1) == '0' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '4' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '8' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), "
-            "concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', "
-            "'none', hexstring(option[55].hex, ''))), '')",
-        ),
-        (
-            "InvalidMAC",
-            "test",
-            "substring(option[61].hex, 0, 1) == 0x01 and "
-            "(substring(hexstring(option[61].hex, ''), 3, 1) == '1' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '3' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '5' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '7' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == '9' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'b' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'd' or "
-            "substring(hexstring(option[61].hex, ''), 3, 1) == 'f')",
-        ),
-    ],
-)
-def test_mac_rule_lookup_returns_exact_expression(lib, name, expression_key, expression):
-    rule = lib.lookup(name)
-    assert rule is not None
-    assert rule[expression_key] == expression
-
-
 def test_filter_member_references_precede_referencing_rules(lib):
     names = lib.filter_names()
     name_indices = {name: index for index, name in enumerate(names)}
@@ -152,48 +106,37 @@ def test_filter_member_references_precede_referencing_rules(lib):
                 )
 
 
-def test_mac_rule_bit_partitions_are_disjoint_and_complete(lib):
-    def expression(name):
-        rule = lib.lookup(name)
-        return rule.get("test", rule.get("template-test"))
-
-    digits = {
-        name: set(re.findall(r"== '([0-9a-f])'", expression(name)))
-        for name in ("LocalMAC", "RealMAC", "InvalidMAC")
-    }
-    assert digits["LocalMAC"] == set("26ae")
-    assert digits["RealMAC"] == set("048c")
-    assert digits["InvalidMAC"] == set("13579bdf")
-    assert digits["LocalMAC"].isdisjoint(digits["RealMAC"])
-    assert digits["LocalMAC"].isdisjoint(digits["InvalidMAC"])
-    assert digits["RealMAC"].isdisjoint(digits["InvalidMAC"])
-    assert digits["LocalMAC"] | digits["RealMAC"] | digits["InvalidMAC"] == set("0123456789abcdef")
-
-
 @pytest.mark.parametrize(
-    ("name", "expression_key", "prefix"),
+    ("cid", "mac", "expected"),
     [
-        (
-            "LocalMAC",
-            "template-test",
-            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (",
-        ),
-        (
-            "RealMAC",
-            "template-test",
-            "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (",
-        ),
-        (
-            "InvalidMAC",
-            "test",
-            "substring(option[61].hex, 0, 1) == 0x01 and (",
-        ),
+        ("ff1234567800020000ab111122334455667788", "00005e005301", "RealMAC"),
+        ("ff0034567800020000ab111122334455667788", "02005e005301", "LocalMAC"),
+        ("ff0034567800020000ab111122334455667788", "01005e005301", "InvalidMAC"),
+        ("0102005e005301", "00005e005301", "LocalMAC"),
     ],
 )
-def test_mac_unicast_rules_require_type_one_client_identifier(lib, name, expression_key, prefix):
-    rule = lib.lookup(name)
-    assert rule is not None
-    assert rule[expression_key].startswith(prefix)
+def test_mac_filters_use_identifier_or_ethernet_header(lib, cid, mac, expected):
+    matches = []
+    for name in ("LocalMAC", "RealMAC", "InvalidMAC"):
+        rule = lib.lookup(name)
+        expression = rule["template-test"]
+        identifier, hardware = re.findall(r"match\('([^']+)'", expression)
+        assert (
+            "substring(option[61].hex, 0, 1) == 0xff and pkt4.htype == 1 and pkt4.hlen == 6"
+            in expression
+        )
+        if re.fullmatch(identifier, cid) or (cid.startswith("ff") and re.fullmatch(hardware, mac)):
+            matches.append(name)
+    assert matches == [expected]
+
+
+@pytest.mark.parametrize("name", ["LocalMAC", "RealMAC", "InvalidMAC"])
+def test_mac_filters_spawn_full_prl_or_none(lib, name):
+    expression = lib.lookup(name)["template-test"]
+    assert expression.endswith(
+        ", concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', "
+        "'none', hexstring(option[55].hex, ''))), '')"
+    )
 
 
 def test_lookup_nonexistent_returns_none(lib):
@@ -349,3 +292,19 @@ def test_normalize_rule_rejects_test_conditions_with_test(other):
     rule = {"name": "Dup", "test_conditions": "a == 1", other: "b == 2"}
     with pytest.raises(ValueError, match=r"x\.yaml.*'Dup'|'Dup'.*x\.yaml"):
         _normalize_rule(rule, "x.yaml")
+
+
+@pytest.mark.parametrize("source", ["option[61].hex", "pkt4.mac"])
+def test_mac_rule_bit_partitions_are_disjoint_and_complete(lib, source):
+    for digit in "0123456789abcdef":
+        address = f"0{digit}1122334455"
+        value = "01" + address if source == "option[61].hex" else address
+        matches = []
+        for name in ("LocalMAC", "RealMAC", "InvalidMAC"):
+            rule = lib.lookup(name)
+            expression = rule["template-test"]
+            pattern = re.search(r"match\('([^']+)', hexstring\(" + re.escape(source), expression)
+            if re.fullmatch(pattern[1], value):
+                matches.append(name)
+        expected = ["RealMAC", "InvalidMAC", "LocalMAC", "InvalidMAC"][int(digit, 16) % 4]
+        assert matches == [expected]

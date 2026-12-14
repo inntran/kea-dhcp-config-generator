@@ -431,11 +431,16 @@ Reference these names in a pool or subnet's `client-class` or `client-classes`:
 The three `filters.yaml` rules (`LocalMAC`, `RealMAC`, and `InvalidMAC`) are
 always emitted first in the DHCPv4 top-level `client-classes` when a fingerprint
 library is supplied; do not declare them under `dhcp4.client-classes`. All
-three require option 61 type `0x01` (Ethernet MAC). `LocalMAC` and `RealMAC`
-are template classes, so a matching client is a member of `LocalMAC` or
-`RealMAC` and of a spawned `SPAWN_LocalMAC_PRL_<hex>` /
-`SPAWN_RealMAC_PRL_<hex>` class (`<hex>` is the full, lowercase option 55
-value), or `SPAWN_..._PRL_none` when option 55 is absent or empty.
+three use the MAC in option 61 for type `0x01`. For RFC 4361 identifiers
+(type `0xff`, IAID plus DUID), as sent by Ubuntu Netplan with networkd,
+they use the packet's six-byte Ethernet hardware address (`pkt4.mac`).
+Missing and other identifier types remain unclassified by these filters.
+
+All three are template classes. A matching client joins the base class and
+a spawned class named `SPAWN_<class>_PRL_<hex>`, where `<hex>` is the full
+lowercase option 55 value. For example, a multicast MAC with PRL `010306`
+joins `InvalidMAC` and `SPAWN_InvalidMAC_PRL_010306`. An absent or empty
+option 55 produces the suffix `PRL_none`.
 
 ### Authoring fingerprint rules
 

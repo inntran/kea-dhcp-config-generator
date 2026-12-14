@@ -1,20 +1,20 @@
 - name: LocalMAC
-  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '2' or substring(hexstring(option[61].hex, ''), 3, 1) == '6' or substring(hexstring(option[61].hex, ''), 3, 1) == 'a' or substring(hexstring(option[61].hex, ''), 3, 1) == 'e'), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
+  template-test: "ifelse((match('^01.[26ae].*', hexstring(option[61].hex, '')) or (substring(option[61].hex, 0, 1) == 0xff and pkt4.htype == 1 and pkt4.hlen == 6 and match('^.[26ae].*', hexstring(pkt4.mac, '')))), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
   kea_version_min: "3.0"
   kea_version_max: null
-  source: "Locally administered MAC in a type-1 option 61 (Client Identifier); spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
+  source: "Locally administered MAC from type-1 option 61 or Ethernet chaddr for RFC 4361 clients; spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
   validated_against: "3.2.1"
 
 - name: RealMAC
-  template-test: "ifelse(substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '0' or substring(hexstring(option[61].hex, ''), 3, 1) == '4' or substring(hexstring(option[61].hex, ''), 3, 1) == '8' or substring(hexstring(option[61].hex, ''), 3, 1) == 'c'), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
+  template-test: "ifelse((match('^01.[048c].*', hexstring(option[61].hex, '')) or (substring(option[61].hex, 0, 1) == 0xff and pkt4.htype == 1 and pkt4.hlen == 6 and match('^.[048c].*', hexstring(pkt4.mac, '')))), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
   kea_version_min: "3.0"
   kea_version_max: null
-  source: "Universally administered unicast MAC in a type-1 option 61 (Client Identifier); spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
+  source: "Universally administered unicast MAC from type-1 option 61 or Ethernet chaddr for RFC 4361 clients; spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
   validated_against: "3.2.1"
 
 - name: InvalidMAC
-  test: "substring(option[61].hex, 0, 1) == 0x01 and (substring(hexstring(option[61].hex, ''), 3, 1) == '1' or substring(hexstring(option[61].hex, ''), 3, 1) == '3' or substring(hexstring(option[61].hex, ''), 3, 1) == '5' or substring(hexstring(option[61].hex, ''), 3, 1) == '7' or substring(hexstring(option[61].hex, ''), 3, 1) == '9' or substring(hexstring(option[61].hex, ''), 3, 1) == 'b' or substring(hexstring(option[61].hex, ''), 3, 1) == 'd' or substring(hexstring(option[61].hex, ''), 3, 1) == 'f')"
+  template-test: "ifelse((match('^01.[13579bdf].*', hexstring(option[61].hex, '')) or (substring(option[61].hex, 0, 1) == 0xff and pkt4.htype == 1 and pkt4.hlen == 6 and match('^.[13579bdf].*', hexstring(pkt4.mac, '')))), concat('PRL_', ifelse(hexstring(option[55].hex, '') == '', 'none', hexstring(option[55].hex, ''))), '')"
   kea_version_min: "3.0"
   kea_version_max: null
-  source: "Detects MAC addresses with the multicast (I/G) bit set in a type-1 option 61 (Client Identifier)"
+  source: "Detects MAC addresses with the multicast (I/G) bit set from type-1 option 61 or Ethernet chaddr for RFC 4361 clients; spawns a class per full Parameter Request List (option 55), or PRL_none when absent"
   validated_against: "3.2.1"
