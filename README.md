@@ -56,7 +56,7 @@ validation.
 
 ## Installation
 
-Requires Python 3.12+. The project uses [uv](https://docs.astral.sh/uv/).
+Requires Python 3.15+. The project uses [uv](https://docs.astral.sh/uv/).
 
 ```bash
 # From a checkout of this repo

@@ -160,7 +160,7 @@ def _extract_line(raw: CommentedMap, loc: tuple) -> int | None:
                 try:
                     line, _ = node.lc.item(key)
                     return line + 1
-                except (IndexError, AttributeError, TypeError):
+                except IndexError, AttributeError, TypeError:
                     pass
             if isinstance(node, list) and key < len(node):
                 node = node[key]
@@ -172,7 +172,7 @@ def _extract_line(raw: CommentedMap, loc: tuple) -> int | None:
                 try:
                     line, _ = node.lc.key(key)
                     return line + 1
-                except (KeyError, AttributeError, TypeError):
+                except KeyError, AttributeError, TypeError:
                     pass
             if isinstance(node, dict) and key in node:
                 node = node[key]
