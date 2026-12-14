@@ -15,6 +15,10 @@ BUNDLED_RULES = Path(__file__).parents[2] / "src/kea_dhcp_config_generator/finge
 FAMILY_FILE = """\
 - name: Fam
   include_family: true
+  test_conditions:
+    any_of:
+      - "member('A')"
+      - "member('B')"
 - name: A
   test: "option[60].text == 'a'"
 - name: B
@@ -59,17 +63,86 @@ def _names(config: GlobalConfig, lib: DHCPFingerprint) -> list[str]:
 # ---- Loader ----
 
 
-def test_family_generated_when_family_rule_precedes_members(fam_lib):
+def test_family_rule_keeps_its_explicit_expression(fam_lib):
     assert fam_lib.lookup("Fam")["test"] == "member('A') or member('B')"
     assert fam_lib.family_members("Fam") == ["A", "B"]
     assert fam_lib.family_members("A") == []
     assert fam_lib.family_members("missing") == []
 
 
-def test_family_with_one_member_has_bare_member_test(tmp_path):
-    text = "- name: Only\n  test: x\n- name: Fam\n  include_family: true\n"
+def test_family_with_one_member_keeps_its_explicit_expression(tmp_path):
+    text = (
+        "- name: Only\n  test: x\n- name: Fam\n  include_family: true\n  test: \"member('Only')\"\n"
+    )
     lib = DHCPFingerprint(rules_dir=_rules_dir(tmp_path, text))
     assert lib.lookup("Fam")["test"] == "member('Only')"
+
+
+def test_family_without_expression_is_rejected(tmp_path):
+    text = "- name: Fam\n  include_family: true\n- name: A\n  test: x\n"
+    with pytest.raises(ValueError, match="fam.yaml.*Fam.*requires.*expression"):
+        DHCPFingerprint(rules_dir=_rules_dir(tmp_path, text))
+
+
+@pytest.mark.parametrize("foreign_file", ["aaa.yaml", "zzz.yaml"])
+def test_family_referencing_bundled_rule_from_another_file_is_rejected(tmp_path, foreign_file):
+    rules = _rules_dir(
+        tmp_path,
+        "- name: Fam\n  include_family: true\n  test: \"member('Foreign')\"\n"
+        "- name: Local\n  test: x\n",
+    )
+    (rules / foreign_file).write_text("- name: Foreign\n  test: x\n", encoding="utf-8")
+    with pytest.raises(
+        ValueError,
+        match=(
+            "fam.yaml: rule 'Fam' references bundled rule 'Foreign' from another file; "
+            "a family rule may only reference rules in its own file"
+        ),
+    ):
+        DHCPFingerprint(rules_dir=rules)
+
+
+def test_family_foreign_reference_with_spaces_is_rejected(tmp_path):
+    """Kea allows whitespace inside member( ... ); the check must too."""
+    rules = _rules_dir(
+        tmp_path,
+        "- name: Fam\n  include_family: true\n  test: \"member( 'Foreign' )\"\n"
+        "- name: Local\n  test: x\n",
+    )
+    (rules / "zzz.yaml").write_text("- name: Foreign\n  test: x\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fam.yaml.*Fam.*Foreign.*another file"):
+        DHCPFingerprint(rules_dir=rules)
+
+
+def test_family_referencing_filter_rule_is_rejected(tmp_path):
+    rules = _rules_dir(
+        tmp_path,
+        "- name: Fam\n  include_family: true\n  test: \"member('Filter')\"\n"
+        "- name: Local\n  test: x\n",
+    )
+    (rules / "filters.yaml").write_text("- name: Filter\n  test: x\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fam.yaml.*Fam.*Filter.*another file"):
+        DHCPFingerprint(rules_dir=rules)
+
+
+def test_family_may_reference_non_bundled_member_names(tmp_path):
+    text = (
+        "- name: Fam\n  include_family: true\n"
+        "  test: \"member('KNOWN') or member('MyCustom')\"\n"
+        "- name: Local\n  test: x\n"
+    )
+    lib = DHCPFingerprint(rules_dir=_rules_dir(tmp_path, text))
+    assert lib.lookup("Fam")["test"] == "member('KNOWN') or member('MyCustom')"
+
+
+def test_family_may_use_template_test(tmp_path):
+    text = (
+        "- name: Fam\n  include_family: true\n"
+        "  template-test: \"member('A')\"\n"
+        "- name: A\n  test: x\n"
+    )
+    lib = DHCPFingerprint(rules_dir=_rules_dir(tmp_path, text))
+    assert lib.lookup("Fam")["template-test"] == "member('A')"
 
 
 def test_family_members_returns_a_copy(fam_lib):
@@ -89,21 +162,16 @@ def test_include_family_false_behaves_like_absent(tmp_path):
     [
         ("- name: Fam\n  include_family: 'yes'\n- name: A\n  test: x\n", "must be a boolean"),
         ("- name: Fam\n  include_family: 1\n- name: A\n  test: x\n", "must be a boolean"),
-        ("- name: Fam\n  include_family: true\n  test: y\n- name: A\n  test: x\n", "'test'"),
         (
-            "- name: Fam\n  include_family: true\n  template-test: y\n- name: A\n  test: x\n",
-            "template-test",
-        ),
-        (
-            "- name: Fam\n  include_family: true\n  test_conditions: y\n- name: A\n  test: x\n",
-            "test_conditions",
-        ),
-        (
-            "- name: F1\n  include_family: true\n- name: F2\n  include_family: true\n"
+            "- name: F1\n  include_family: true\n  test: x\n"
+            "- name: F2\n  include_family: true\n  test: y\n"
             "- name: A\n  test: x\n",
             "at most one",
         ),
-        ("- name: Fam\n  include_family: true\n", "at least one"),
+        (
+            "- name: Fam\n  include_family: true\n  test: x\n",
+            "at least one",
+        ),
     ],
 )
 def test_invalid_family_rules_raise_naming_file_and_rule(tmp_path, text, fragment):

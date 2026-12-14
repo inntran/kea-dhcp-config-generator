@@ -12,6 +12,10 @@
 
 - name: LinuxDesktop
   include_family: true
+  # test_conditions: is rendered to a one-line Kea test; see README "Authoring fingerprint rules"
+  test_conditions:
+    any_of:
+      - "member('Fedora')"
   kea_version_min: "3.0"
   kea_version_max: null
   source: "Any Linux distribution rule in linux.yaml"

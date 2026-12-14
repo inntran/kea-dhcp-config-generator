@@ -13,6 +13,7 @@ Story scope:
 
 import difflib
 import importlib.metadata
+import re
 from pathlib import Path
 from typing import Any
 
@@ -44,12 +45,15 @@ class DHCPFingerprint:
 
     Rules are loaded from fingerprints/rules/*.yaml in alphabetical filename order.
     Within each file, rules are loaded in YAML file order (preserving definition order
-    for Kea class priority — first match wins when classes are evaluated).
+    for Kea class priority — first match wins when classes are evaluated). A rule with
+    include_family carries its own expression and causes its same-file rules to be
+    emitted first.
     """
 
     def __init__(self, pinned_version: str | None = None, *, rules_dir: Path | None = None) -> None:
         self._rules: dict[str, dict[str, Any]] = {}
         self._family_members: dict[str, list[str]] = {}
+        self._family_rule_sources: dict[str, str] = {}
         self._filter_names: list[str] = []
         self.warnings: list[ConfigWarning] = []
         self._load_rules(rules_dir if rules_dir is not None else Path(__file__).parent / "rules")
@@ -71,9 +75,10 @@ class DHCPFingerprint:
                     if rule_file.name == FILTERS_FILE_NAME:
                         self._filter_names.append(rule["name"])
                 self._apply_family(file_rules, rule_file.name)
+        self._validate_family_references()
 
     def _apply_family(self, file_rules: list[dict], source: str) -> None:
-        """Generate the test of the file's include_family rule from its other rules."""
+        """Record the same-file members of an include_family rule."""
         family_rules = []
         for rule in file_rules:
             name = rule.get("name")
@@ -84,11 +89,6 @@ class DHCPFingerprint:
                 raise ValueError(f"{source}: rule '{name}' include_family must be a boolean")
             if not flag:
                 continue
-            if any(key in rule for key in ("test", "template-test", "test_conditions")):
-                raise ValueError(
-                    f"{source}: rule '{name}' must not combine 'include_family' "
-                    "with 'test', 'template-test' or 'test_conditions'"
-                )
             if source == FILTERS_FILE_NAME:
                 raise ValueError(
                     f"{source}: rule '{name}' include_family is not allowed in {FILTERS_FILE_NAME}"
@@ -103,6 +103,11 @@ class DHCPFingerprint:
             )
         family_rule = family_rules[0]
         name = family_rule["name"]
+        if not any(key in family_rule for key in ("test", "template-test", "test_conditions")):
+            raise ValueError(
+                f"{source}: rule '{name}' include_family requires an explicit "
+                "'test', 'template-test' or 'test_conditions' expression"
+            )
         members = [rule["name"] for rule in file_rules if rule is not family_rule]
         if not members:
             raise ValueError(
@@ -110,10 +115,26 @@ class DHCPFingerprint:
                 "in the file"
             )
         self._family_members[name] = members
-        family_rule["test"] = " or ".join(f"member('{member}')" for member in members)
+        self._family_rule_sources[name] = source
+
+    def _validate_family_references(self) -> None:
+        """Require bundled rules referenced by family expressions to share their file."""
+        for name, members in self._family_members.items():
+            rule = self._rules[name]
+            source = self._family_rule_sources[name]
+            for expression in (rule.get("test"), rule.get("template-test")):
+                if not isinstance(expression, str):
+                    continue
+                for referenced_name in re.findall(r"member\s*\(\s*'([^']+)'\s*\)", expression):
+                    if referenced_name in self._rules and referenced_name not in members:
+                        raise ValueError(
+                            f"{source}: rule '{name}' references bundled rule "
+                            f"'{referenced_name}' from another file; a family rule may only "
+                            "reference rules in its own file"
+                        )
 
     def family_members(self, name: str) -> list[str]:
-        """Return the member rule names of an include_family rule ([] for other rules)."""
+        """Return same-file rules emitted before an include_family rule ([] for others)."""
         return list(self._family_members.get(name, []))
 
     def lookup(self, name: str) -> dict[str, Any] | None:

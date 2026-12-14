@@ -469,18 +469,17 @@ renders to `substring(option[61].hex, 0, 1) == 0x01 and (option[55].hex ==
 Quote hex values (`"0x0103"`): unquoted, YAML parses them as integers and
 rendering fails. YAML comments are allowed anywhere in the tree.
 
-A rule may set `include_family: true` instead of an expression (as `LinuxDesktop`
-does in `linux.yaml`). Its family is every other rule in the same file, in file
-order, wherever the family rule sits; at load its test becomes
-`member('A') or member('B') ...`. A family rule may not combine
-`include_family` with `test`, `template-test` or `test_conditions`, a file may
-have at most one, it needs at least one other rule, and it is not allowed in
-`filters.yaml`. When a family rule is emitted its members are emitted first,
-because Kea requires a class to be defined before `member()` references it.
-Declaring `LinuxDesktop` name-only under `dhcp4.client-classes` also emits its
-members. A member you declare yourself must come before the family rule in
-`dhcp4.client-classes`; if the family rule is only referenced (not declared),
-declaring a member is an error.
+A rule may set `include_family: true` (as `LinuxDesktop` does in `linux.yaml`)
+to make the generator emit every other rule in the same file before the family
+rule. The family rule still needs its own `test`, `template-test` or
+`test_conditions` expression, and must list its children explicitly with
+`member()`. A family rule may reference bundled rules only from its own file.
+A file may have at most one family rule, it needs at least one other rule, and
+`include_family` is not allowed in `filters.yaml`. Declaring `LinuxDesktop`
+name-only under `dhcp4.client-classes` also emits its members. A member you
+declare yourself must come before the family rule in `dhcp4.client-classes`; if
+the family rule is only referenced (not declared), declaring a member is an
+error.
 
 ## Use as a Python library
 
