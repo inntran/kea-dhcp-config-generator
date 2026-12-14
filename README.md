@@ -425,8 +425,12 @@ Reference these names in a pool or subnet's `client-class` or `client-classes`:
 
 `Android_12_14`, `CiscoAP`, `Fedora`, `HomeRouter`, `HuaweiAndroid`,
 `IoT_Generic`, `InvalidMAC`, `LinuxDesktop`, `LocalMAC`, `OldAndroid`, `RealMAC`, `Tesla`,
-`VivoAndroid`, `WRT`, `Windows_10_11`, `Windows_10_Old`, `Windows_7`,
+`Ubuntu_Netplan`, `VivoAndroid`, `WRT`, `Windows_10_11`, `Windows_10_Old`, `Windows_7`,
 `iOS_9_13`, `iOS_14_26`, `macOS`.
+
+`Ubuntu_Netplan` belongs to `LinuxDesktop` and matches the exact option 55
+sequence `0103060c0f1a212a727879a2` observed on Ubuntu 26.04 with Netplan and
+systemd-networkd. Other clients may send the same sequence.
 
 The three `filters.yaml` rules (`LocalMAC`, `RealMAC`, and `InvalidMAC`) are
 always emitted first in the DHCPv4 top-level `client-classes` when a fingerprint

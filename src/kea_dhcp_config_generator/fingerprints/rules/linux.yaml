@@ -10,12 +10,20 @@
   source: "DHCP PRL patterns from Fedora NetworkManager clients"
   validated_against: "3.2.1"
 
+- name: Ubuntu_Netplan
+  test: "option[55].hex == 0x0103060c0f1a212a727879a2"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "DHCP PRL observed on Ubuntu 26.04 with Netplan and systemd-networkd"
+  validated_against: "3.2.1"
+
 - name: LinuxDesktop
   include_family: true
   # test_conditions: is rendered to a one-line Kea test; see README "Authoring fingerprint rules"
   test_conditions:
     any_of:
       - "member('Fedora')"
+      - "member('Ubuntu_Netplan')"
   kea_version_min: "3.0"
   kea_version_max: null
   source: "Any Linux distribution rule in linux.yaml"

@@ -291,8 +291,8 @@ def bundled() -> DHCPFingerprint:
 
 
 def test_bundled_linux_desktop_is_family_of_linux_rules(bundled):
-    assert bundled.family_members("LinuxDesktop") == ["Fedora"]
-    assert bundled.lookup("LinuxDesktop")["test"] == "member('Fedora')"
+    assert bundled.family_members("LinuxDesktop") == ["Fedora", "Ubuntu_Netplan"]
+    assert bundled.lookup("LinuxDesktop")["test"] == "member('Fedora') or member('Ubuntu_Netplan')"
 
 
 def test_bundled_pool_guarded_by_linux_desktop(bundled):
@@ -300,8 +300,9 @@ def test_bundled_pool_guarded_by_linux_desktop(bundled):
     classes = dhcp4.build(config, fingerprint_library=bundled)["Dhcp4"]["client-classes"]
     by_name = {entry["name"]: entry for entry in classes}
     names = [entry["name"] for entry in classes]
-    assert names[names.index("Fedora") + 1] == "LinuxDesktop"
-    assert by_name["LinuxDesktop"]["test"] == "member('Fedora')"
+    assert names.index("Fedora") < names.index("Ubuntu_Netplan") < names.index("LinuxDesktop")
+    assert by_name["Ubuntu_Netplan"]["test"] == "option[55].hex == 0x0103060c0f1a212a727879a2"
+    assert by_name["LinuxDesktop"]["test"] == "member('Fedora') or member('Ubuntu_Netplan')"
     assert by_name["CatchAll_1"]["test"] == "not member('LinuxDesktop')"
 
 
@@ -309,8 +310,8 @@ def test_bundled_name_only_linux_desktop_declaration(bundled):
     config = _v4([_pool("10.0.1.10 - 10.0.1.50")], classes=[{"name": "LinuxDesktop"}])
     classes = dhcp4.build(config, fingerprint_library=bundled)["Dhcp4"]["client-classes"]
     names = [entry["name"] for entry in classes]
-    assert names[-2:] == ["Fedora", "LinuxDesktop"]
-    assert classes[-1]["test"] == "member('Fedora')"
+    assert names[-3:] == ["Fedora", "Ubuntu_Netplan", "LinuxDesktop"]
+    assert classes[-1]["test"] == "member('Fedora') or member('Ubuntu_Netplan')"
 
 
 # ---- Validation ----
