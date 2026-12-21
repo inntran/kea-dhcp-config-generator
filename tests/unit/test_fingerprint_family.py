@@ -368,3 +368,21 @@ def test_family_with_own_test_is_never_checked(tmp_path, bundled):
         "    - name: LinuxDesktop\n      test: \"option[60].text == 'x'\"\n    - name: Fedora\n"
     )
     assert _validate(tmp_path, bundled, classes) == []
+
+
+def test_bundled_voip_family_matches_vendor_and_ordered_prl(bundled):
+    config = _v4([_pool("10.0.1.10 - 10.0.1.50")], classes=[{"name": "VoIP"}])
+    classes = dhcp4.build(config, fingerprint_library=bundled)["Dhcp4"]["client-classes"]
+    assert classes[-3:] == [
+        {
+            "name": "Cisco_SPA122",
+            "test": "substring(option[60].text, 0, 9) == 'CISCO SPA' and "
+            "option[55].hex == 0x010306070c0f1c2a2b2c42437d80969fa0",
+        },
+        {
+            "name": "Yealink_T46S",
+            "test": "option[60].text == 'yealink' and "
+            "option[55].hex == 0x0102030406070c0f1c2a42432bfc6465788485",
+        },
+        {"name": "VoIP", "test": "member('Cisco_SPA122') or member('Yealink_T46S')"},
+    ]

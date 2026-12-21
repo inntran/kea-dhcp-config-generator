@@ -1,0 +1,30 @@
+- name: Cisco_SPA122
+  test_conditions:
+    all_of:
+      - "substring(option[60].text, 0, 9) == 'CISCO SPA'"
+      - "option[55].hex == 0x010306070c0f1c2a2b2c42437d80969fa0"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Vendor class and DHCP PRL observed on a Cisco SPA122 ATA"
+  validated_against: "3.2.1"
+
+- name: Yealink_T46S
+  test_conditions:
+    all_of:
+      - "option[60].text == 'yealink'"
+      - "option[55].hex == 0x0102030406070c0f1c2a42432bfc6465788485"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "Vendor class and DHCP PRL observed on a Yealink T46S phone"
+  validated_against: "3.2.1"
+
+- name: VoIP
+  include_family: true
+  test_conditions:
+    any_of:
+      - "member('Cisco_SPA122')"
+      - "member('Yealink_T46S')"
+  kea_version_min: "3.0"
+  kea_version_max: null
+  source: "VoIP endpoint rules in voip.yaml"
+  validated_against: "3.2.1"

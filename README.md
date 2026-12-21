@@ -423,10 +423,16 @@ kea-confgen -c samples/dual-stack.yaml --overwrite
 
 Reference these names in a pool or subnet's `client-class` or `client-classes`:
 
-`Android_12_14`, `CiscoAP`, `Fedora`, `HomeRouter`, `HuaweiAndroid`,
+`Android_12_14`, `CiscoAP`, `Cisco_SPA122`, `Fedora`, `HomeRouter`, `HuaweiAndroid`,
 `IoT_Generic`, `InvalidMAC`, `LinuxDesktop`, `LocalMAC`, `OldAndroid`, `RealMAC`, `Tesla`,
-`Ubuntu_Netplan`, `VivoAndroid`, `WRT`, `Windows_10_11`, `Windows_10_Old`, `Windows_7`,
-`iOS_9_13`, `iOS_14_26`, `macOS`.
+`Ubuntu_Netplan`, `VivoAndroid`, `VoIP`, `WRT`, `Windows_10_11`, `Windows_10_Old`, `Windows_7`,
+`Yealink_T46S`, `iOS_9_13`, `iOS_14_26`, `macOS`.
+
+`VoIP` includes `Cisco_SPA122` and `Yealink_T46S`. Both rules require the
+exact option 55 sequence observed for the device. For option 60,
+`Cisco_SPA122` matches the case-sensitive prefix `CISCO SPA`, while
+`Yealink_T46S` requires the exact string `yealink`. Other models with the
+same vendor pattern and request sequence may also match.
 
 `Ubuntu_Netplan` belongs to `LinuxDesktop` and matches the exact option 55
 sequence `0103060c0f1a212a727879a2` observed on Ubuntu 26.04 with Netplan and

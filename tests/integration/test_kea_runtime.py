@@ -225,6 +225,7 @@ def test_name_only_family_declaration_passes_kea_config_check(
         "dhcp4:\n"
         "  client-classes:\n"
         "    - name: LinuxDesktop\n"
+        "    - name: VoIP\n"
         "  subnets:\n"
         "    - subnet: 192.0.2.0/24\n",
     )
